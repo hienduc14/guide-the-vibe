@@ -373,7 +373,7 @@ export function adminRoutes(hub: Hub): Hono<Env> {
   app.get("/projects/:id/conversations", async (c) => {
     const { engine } = await rt(c.req.param("id"));
     const kinds = c.req.query("kinds")?.split(",").filter(Boolean);
-    const threads = conversations(engine, Math.min(200, Number(c.req.query("limit") ?? 40)), kinds);
+    const threads = conversations(engine, Math.min(200, Number(c.req.query("limit") ?? 40)), kinds, c.req.query("ref"));
     summarizer(engine).threads(threads);
     return c.json(threads);
   });

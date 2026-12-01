@@ -8,3 +8,6 @@ docs/reports
 examples/sample-repo
 SPEC.md
 docs/prototype
+
+# Baseline modules are the literal preimages of the rehearsal patches.
+examples/bean-board/app

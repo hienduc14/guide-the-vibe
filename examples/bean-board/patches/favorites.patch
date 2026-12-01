@@ -1,0 +1,46 @@
+diff --git a/app/favorites.js b/app/favorites.js
+index 7aa5c04..79035b9 100644
+--- a/app/favorites.js
++++ b/app/favorites.js
+@@ -1,3 +1,27 @@
++export function toggleFavorite(ids, id) {
++  return ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id];
++}
+ export function setupFavorites() {
+-  return { attach() {} };
++  let ids;
++  try {
++    const saved = JSON.parse(localStorage.getItem('bean-board-favorites') || '[]');
++    ids = Array.isArray(saved) ? saved : [];
++  } catch { ids = []; }
++  return { attach(container, drink) {
++    const button = document.createElement('button');
++    button.type = 'button';
++    const update = () => {
++      const selected = ids.includes(drink.id);
++      button.textContent = selected ? '♥' : '♡';
++      button.setAttribute('aria-pressed', String(selected));
++      button.setAttribute('aria-label', `Yêu thích ${drink.name}`);
++    };
++    button.addEventListener('click', () => {
++      ids = toggleFavorite(ids, drink.id);
++      try { localStorage.setItem('bean-board-favorites', JSON.stringify(ids)); } catch {}
++      update();
++    });
++    update();
++    container.append(button);
++  } };
+ }
+diff --git a/test/favorites.test.js b/test/favorites.test.js
+new file mode 100644
+index 0000000..f67967d
+--- /dev/null
++++ b/test/favorites.test.js
+@@ -0,0 +1,7 @@
++import { test } from 'node:test';
++import { deepStrictEqual } from 'node:assert';
++import { toggleFavorite } from '../app/favorites.js';
++test('thêm và bỏ món yêu thích', () => {
++  deepStrictEqual(toggleFavorite([], 'latte'), ['latte']);
++  deepStrictEqual(toggleFavorite(['latte', 'matcha'], 'latte'), ['matcha']);
++});

@@ -155,8 +155,8 @@ export const api = {
     activity: (id: string, limit = 60, type?: string) =>
       get<ActivityEvent[]>(`${a(id)}/activity?limit=${limit}${type ? `&type=${encodeURIComponent(type)}` : ""}`),
     message: (id: string, to_dev: string, body: string, ref_id?: string) => post(`${a(id)}/messages`, { to_dev, body, ref_id }),
-    conversations: (id: string, limit = 40, kinds?: string[]) =>
-      get<Thread[]>(`${a(id)}/conversations?limit=${limit}${kinds?.length ? `&kinds=${kinds.join(",")}` : ""}`),
+    conversations: (id: string, limit = 40, kinds?: string[], ref?: string) =>
+      get<Thread[]>(`${a(id)}/conversations?limit=${limit}${kinds?.length ? `&kinds=${kinds.join(",")}` : ""}${ref ? `&ref=${encodeURIComponent(ref)}` : ""}`),
     attention: (id: string) => get<AttentionItem[]>(`${a(id)}/attention`),
     digest: (id: string) => get<{ digest: AiSummary | null }>(`${a(id)}/digest`),
   },

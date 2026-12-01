@@ -208,3 +208,13 @@ test("conversations: question, forward and answer read as one thread; leads see 
   const att = (await call<any[]>("/api/projects/shop/attention")).json;
   assert.ok(att.some((a) => a.kind === "overdue" && /Fix checkout total/.test(a.title)));
 });
+
+test("a selected task conversation keeps its history outside the recent thread limit", async () => {
+  const task = (await call<any>("/v1/p/shop/board", { method: "POST", body: { title: "Older conversation" } })).json;
+  await call(`/v1/p/shop/board/${task.id}/notes`, { method: "POST", body: { body: "First task note" } });
+  await call("/api/projects/shop/messages", { method: "POST", body: { to_dev: "bob", body: "Agent instruction", ref_id: task.id } });
+  const threads = (await call<any[]>(`/api/projects/shop/conversations?limit=1&ref=${task.id}`)).json;
+  const entries = threads.find((t) => t.id === task.id)?.entries ?? [];
+  assert.ok(entries.some((e: any) => e.body === "First task note"));
+  assert.ok(entries.some((e: any) => e.body === "Agent instruction" && e.to === "bob"));
+});

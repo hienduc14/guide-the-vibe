@@ -1,11 +1,12 @@
 // Trao đổi: what agents wrote, asked and were told, one thread per task. Questions an agent asked while on a task,
 // and clashes touching that task's work, show inside the task's thread with a link to act on them.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Check, ChevronRight, CircleHelp, Send, Sparkles, Zap } from "lucide-react";
 import { api } from "../../api/endpoints";
-import type { ChatEntry, Incident, Thread } from "../../api/types";
+import type { BoardView, ChatEntry, Incident, Thread } from "../../api/types";
+import { useAuth } from "../../hooks/useAuth";
 import { usePoll } from "../../hooks/usePoll";
 import { useAction } from "../../hooks/useToast";
 import { useProject } from "./ProjectLayout";
@@ -71,11 +72,27 @@ function entryMsg(e: ChatEntry): Msg {
     more: line && e.body.trim().length > line.length + 10 ? e.body : undefined,
     delivered_at: e.delivered_at,
     to: e.to,
-    human: e.kind === "note" || e.kind === "task",
+    human: e.kind === "work" ? undefined : e.kind === "note" || e.kind === "task",
   };
 }
 
-function build(projectId: string, threads: Thread[], incidents: Incident[]): Conv[] {
+function build(projectId: string, threads: Thread[], incidents: Incident[], board: BoardView[]): Conv[] {
+  const taskThreads = new Set(threads.filter((t) => t.kind === "task").map((t) => t.id));
+  threads = [
+    ...threads,
+    ...board
+      .filter((t) => !taskThreads.has(t.id))
+      .map((t): Thread => ({
+        id: t.id,
+        kind: "task",
+        title: t.title,
+        status: t.status,
+        participants: t.assignee ? [t.assignee] : [],
+        started_at: t.created_at,
+        updated_at: t.updated_at,
+        entries: [],
+      })),
+  ];
   const byBoard = new Map<string, Thread[]>();
   for (const t of threads) if (t.kind === "question" && t.board_id) byBoard.set(t.board_id, [...(byBoard.get(t.board_id) ?? []), t]);
   const out: Conv[] = [];
@@ -108,7 +125,7 @@ function build(projectId: string, threads: Thread[], incidents: Incident[]): Con
         });
     }
     msgs.sort((a, b) => a.at.localeCompare(b.at));
-    if (!msgs.length) continue;
+    if (!msgs.length && t.kind !== "task") continue;
     const people = [...new Set(msgs.map((m) => m.from).filter((f) => f !== "gtv" && f !== "operator"))];
     out.push({
       id: t.id,
@@ -118,7 +135,7 @@ function build(projectId: string, threads: Thread[], incidents: Incident[]): Con
       people,
       msgs,
       summary: t.ai_summary?.text,
-      updated_at: msgs.at(-1)!.at,
+      updated_at: msgs.at(-1)?.at ?? t.updated_at,
       boardId: t.kind === "task" ? t.id : undefined,
     });
   }
@@ -134,25 +151,53 @@ const FILTERS: [string, string][] = [
 
 export function TalkPage() {
   const { id, detail } = useProject();
-  const { manage } = useProject();
+  const { manage, access } = useProject();
+  const { me } = useAuth();
   const run = useAction();
   const pc = usePc();
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState("all");
   const [to, setTo] = useState("");
   const [text, setText] = useState("");
+  const [directed, setDirected] = useState(false);
   const threads = usePoll(() => api.projects.conversations(id, 100, ["task", "question", "note"]), [id], 8000);
+  const board = usePoll(() => api.board.list(id, "all"), [id], 8000);
+  const selected = params.get("t");
+  const taskHistory = usePoll(
+    () => (selected ? api.projects.conversations(id, 200, ["task", "question"], selected) : Promise.resolve([])),
+    [id, selected],
+    8000,
+  );
   const incs = usePoll(() => api.incidents.list(id, true), [id], 15_000);
-  const convs = useMemo(() => (threads.data && incs.data ? build(id, threads.data, incs.data) : null), [id, threads.data, incs.data]);
+  const convs = useMemo(
+    () =>
+      threads.data && incs.data && board.data
+        ? build(id, [...threads.data.filter((t) => !taskHistory.data?.some((x) => x.id === t.id)), ...(taskHistory.data ?? [])], incs.data, board.data)
+        : null,
+    [id, threads.data, incs.data, board.data, taskHistory.data],
+  );
+  const list = (convs ?? []).filter((c) => filter === "all" || c.msgs.some((m) => m.tag === filter));
+  const cur = list.find((c) => c.id === selected) ?? list[0];
+  useEffect(() => {
+    if (cur && cur.id !== selected) {
+      const next = new URLSearchParams(params);
+      next.set("t", cur.id);
+      setParams(next, { replace: true });
+    }
+  }, [cur?.id, selected, params, setParams]);
+  useEffect(() => {
+    setDirected(false);
+    setTo("");
+    setText("");
+  }, [id, cur?.id]);
   if (!convs) return <Loading />;
-  const list = convs.filter((c) => filter === "all" || c.msgs.some((m) => m.tag === filter));
-  const cur = list.find((c) => c.id === params.get("t")) ?? list[0];
   const select = (cid: string) => {
     const next = new URLSearchParams(params);
     next.set("t", cid);
     setParams(next, { replace: true });
   };
-  const recipient = to || cur?.who || detail.members[0]?.dev || "";
+  const recipient = to;
+  const canNote = manage || (access === "developer" && !!me && board.data?.find((t) => t.id === cur?.boardId)?.assignee === me.name);
 
   return (
     <>
@@ -228,12 +273,13 @@ export function TalkPage() {
               </div>
             )}
             <div className="stream">
+              {cur.msgs.length === 0 && <p className="muted">Chưa có trao đổi nào về việc này.</p>}
               {cur.msgs.map((m) => (
                 <div key={m.id} className={`msg${m.tag === "question" ? " q" : m.tag === "clash" ? " sys" : ""}`} style={pc(m.from)}>
                   <Av who={m.from} />
                   <div className="h">
                     <b>{m.from === "operator" ? "AI của gtv" : m.from}</b>
-                    {m.from !== "gtv" && m.from !== "operator" && <span>{m.human ? "nhắn từ dashboard" : "agent"}</span>}
+                    {m.from !== "gtv" && m.from !== "operator" && m.human !== undefined && <span>{m.human ? "nhắn từ dashboard" : "agent"}</span>}
                     <span className={`p-chip ${TAG_CHIP[m.tag] ?? ""}`}>{TAG_LABEL[m.tag] ?? m.tag}</span>
                     <span>
                       {ago(m.at)} · {clock(m.at)}
@@ -242,10 +288,10 @@ export function TalkPage() {
                       <span title={m.delivered_at ? `Agent của ${m.to} đã nhận` : `Agent của ${m.to} chưa nhận`}>
                         {m.delivered_at ? (
                           <>
-                            <Check size={12} /> {m.to} đã đọc
+                            <Check size={12} /> {m.to} đã nhận
                           </>
                         ) : (
-                          `${m.to} chưa đọc`
+                          `${m.to} chưa nhận`
                         )}
                       </span>
                     )}
@@ -271,36 +317,65 @@ export function TalkPage() {
                 </div>
               ))}
             </div>
-            {manage && (
-              <form
-                className="composer"
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (
-                    await run(() => api.projects.message(id, recipient, text, cur.boardId ?? cur.id), `Đã gửi. Agent của ${recipient} sẽ đọc ở lượt kế tiếp`)
-                  ) {
-                    setText("");
-                    void threads.reload();
-                  }
-                }}
-              >
-                <select value={recipient} onChange={(e) => setTo(e.target.value)} aria-label="Gửi tới">
-                  {detail.members.map((m) => (
-                    <option key={m.dev}>{m.dev}</option>
-                  ))}
-                </select>
-                <input
-                  className="p-input"
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
-                  placeholder="Nhắn vào agent của người này"
-                  aria-label="Tin nhắn"
-                />
-                <button type="submit" className="p-btn primary" disabled={!text.trim() || !recipient}>
-                  <Send />
-                  Gửi
-                </button>
-              </form>
+            {(manage || (cur.boardId && canNote)) && (
+              <div>
+                {cur.boardId && manage && (
+                  <div className="composer">
+                    <button type="button" className={`fchip${!directed ? " on" : ""}`} aria-pressed={!directed} onClick={() => setDirected(false)}>
+                      Ghi vào việc
+                    </button>
+                    <button type="button" className={`fchip${directed ? " on" : ""}`} aria-pressed={directed} onClick={() => setDirected(true)}>
+                      Nhắn agent
+                    </button>
+                  </div>
+                )}
+                <form
+                  className="composer"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const isDirected = !cur.boardId || directed;
+                    const sent = isDirected
+                      ? await run(
+                          () => api.projects.message(id, recipient, text, cur.id.startsWith("note:") ? undefined : (cur.boardId ?? cur.id)),
+                          `Đã gửi. Agent của ${recipient} sẽ nhận ở lượt kế tiếp`,
+                        )
+                      : await run(() => api.board.note(id, cur.boardId!, text), "Đã ghi vào việc");
+                    if (sent) {
+                      setText("");
+                      void threads.reload();
+                      void taskHistory.reload();
+                      void board.reload();
+                    }
+                  }}
+                >
+                  {(!cur.boardId || directed) && (
+                    <select value={recipient} onChange={(e) => setTo(e.target.value)} aria-label="Chọn agent nhận tin">
+                      <option value="">Chọn người nhận</option>
+                      {detail.members.map((m) => (
+                        <option key={m.dev} value={m.dev}>
+                          {m.dev}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <input
+                    className="p-input"
+                    value={text}
+                    onChange={(e) => setText(e.target.value)}
+                    placeholder={cur.boardId && !directed ? "Ghi chú chung vào việc" : "Tin nhắn gửi tới agent"}
+                    aria-label="Tin nhắn"
+                  />
+                  <button type="submit" className="p-btn primary" disabled={!text.trim() || ((!cur.boardId || directed) && !recipient)}>
+                    <Send />
+                    Gửi
+                  </button>
+                </form>
+                <p className="muted" style={{ padding: "0 16px 12px", margin: 0 }}>
+                  {cur.boardId && !directed
+                    ? "Ghi chú xuất hiện trong việc; không gửi riêng tới agent."
+                    : "Tin sẽ được gửi tới agent của người được chọn ở lượt tiếp theo."}
+                </p>
+              </div>
             )}
           </section>
         )}

@@ -169,11 +169,14 @@ function boardOfSession(engine: Engine): Map<string, string> {
 }
 
 /** The most recently active threads; `kinds` keeps only those thread kinds (before the limit is applied). */
-export function conversations(engine: Engine, limit = 40, kinds?: string[]): Thread[] {
+export function conversations(engine: Engine, limit = 40, kinds?: string[], ref?: string): Thread[] {
   const db = engine.db;
   const byRef = new Map<string, Message[]>();
   const loose: Message[] = [];
-  for (const m of db.all<Message>(`SELECT * FROM messages ORDER BY created_at DESC LIMIT 2000`).reverse()) {
+  for (const m of (ref
+    ? db.all<Message>(`SELECT * FROM messages WHERE ref_id = ? ORDER BY created_at DESC`, ref)
+    : db.all<Message>(`SELECT * FROM messages ORDER BY created_at DESC LIMIT 2000`)
+  ).reverse()) {
     if (m.ref_id) byRef.set(m.ref_id, [...(byRef.get(m.ref_id) ?? []), m]);
     else loose.push(m);
   }
@@ -198,7 +201,10 @@ export function conversations(engine: Engine, limit = 40, kinds?: string[]): Thr
   }
   // Work notes agents and people wrote on board items (gtv_log_work, finish summaries): part of that task's thread.
   const notesByItem = new Map<string, BoardNote[]>();
-  for (const n of db.all<BoardNote>(`SELECT * FROM board_notes WHERE kind = 'note' ORDER BY created_at DESC LIMIT 400`).reverse())
+  for (const n of (ref
+    ? db.all<BoardNote>(`SELECT * FROM board_notes WHERE kind = 'note' AND board_id = ? ORDER BY created_at DESC`, ref)
+    : db.all<BoardNote>(`SELECT * FROM board_notes WHERE kind = 'note' ORDER BY created_at DESC LIMIT 400`)
+  ).reverse())
     notesByItem.set(n.board_id, [...(notesByItem.get(n.board_id) ?? []), n]);
   // Board tasks handed out, and notes sent about something.
   for (const ref of new Set([...byRef.keys(), ...notesByItem.keys()])) {
@@ -270,7 +276,7 @@ export function conversations(engine: Engine, limit = 40, kinds?: string[]): Thr
       }),
     );
   const out = threads
-    .filter((t) => !kinds?.length || kinds.includes(t.kind))
+    .filter((t) => (!ref || t.id === ref || t.board_id === ref) && (!kinds?.length || kinds.includes(t.kind)))
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
     .slice(0, limit);
   const cached = cachedSummaries(

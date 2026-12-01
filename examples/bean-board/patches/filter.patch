@@ -1,0 +1,39 @@
+diff --git a/app/filter.js b/app/filter.js
+index c6a5ab7..e6d8f55 100644
+--- a/app/filter.js
++++ b/app/filter.js
+@@ -1,3 +1,18 @@
++export function filterDrinks(drinks, category) {
++  return category === 'Tất cả' ? drinks : drinks.filter((drink) => drink.category === category);
++}
+ export function setupFilter(container, drinks, render) {
+-  render(drinks);
++  const categories = ['Tất cả', ...new Set(drinks.map((drink) => drink.category))];
++  function select(category) {
++    for (const button of container.children) button.setAttribute('aria-pressed', String(button.textContent === category));
++    render(filterDrinks(drinks, category));
++  }
++  for (const category of categories) {
++    const button = document.createElement('button');
++    button.textContent = category;
++    button.type = 'button';
++    button.addEventListener('click', () => select(category));
++    container.append(button);
++  }
++  select('Tất cả');
+ }
+diff --git a/test/filter.test.js b/test/filter.test.js
+new file mode 100644
+index 0000000..524a7b2
+--- /dev/null
++++ b/test/filter.test.js
+@@ -0,0 +1,9 @@
++import { test } from 'node:test';
++import { deepStrictEqual } from 'node:assert';
++import { filterDrinks } from '../app/filter.js';
++test('lọc theo loại và trở về tất cả', () => {
++  const drinks = [{ category: 'Trà' }, { category: 'Cà phê' }];
++  deepStrictEqual(filterDrinks(drinks, 'Trà'), [drinks[0]]);
++  deepStrictEqual(filterDrinks(drinks, 'Tất cả'), drinks);
++  deepStrictEqual(filterDrinks(drinks, 'Khác'), []);
++});

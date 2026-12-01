@@ -3,7 +3,7 @@
 // a conflict between them, questions between their agents and notes from the lead.
 // Every run starts from scratch in a temp folder. Usage: npm run demo  (GTV_PORT, default 7395)
 
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
@@ -13,19 +13,17 @@ import { NullBrain } from "../src/server/brain/types.ts";
 import { git } from "../src/shared/util.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const DATA = join(tmpdir(), "gtv-demo");
 const ADMIN = "demo-admin";
 const PORT = Number(process.env.GTV_PORT ?? 7395);
 
-// Refuse an occupied port before resetting the demo another process may still be serving.
+// Refuse an occupied port before creating and seeding a temporary project.
 await new Promise<void>((resolve, reject) => {
   const probe = createServer();
   probe.once("error", reject);
   probe.listen(PORT, process.env.GTV_HOST ?? "0.0.0.0", () => probe.close((error) => (error ? reject(error) : resolve())));
 });
 
-rmSync(DATA, { recursive: true, force: true });
-mkdirSync(DATA, { recursive: true });
+const DATA = mkdtempSync(join(tmpdir(), "gtv-demo-"));
 
 // The "GitHub" repository: examples/sample-repo pushed to a local bare repo.
 const origin = join(DATA, "origin.git");
@@ -298,11 +296,12 @@ gtv demo is running: ${url}
   Developer            alice / alice-demo-123
   Viewer               khach / khach-demo-123
   Read-only link       ${url}/s/${link.code}
-Data: ${DATA} (recreated on every run). Stop with Ctrl+C.
+Data: ${DATA} (temporary for this run). Stop with Ctrl+C.
 `);
 
 const stop = async () => {
   await srv.close();
+  rmSync(DATA, { recursive: true, force: true });
   process.exit(0);
 };
 process.on("SIGINT", stop);

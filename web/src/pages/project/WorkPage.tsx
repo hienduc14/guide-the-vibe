@@ -11,7 +11,7 @@ import { useAction } from "../../hooks/useToast";
 import { useProject } from "./ProjectLayout";
 import { useAuth } from "../../hooks/useAuth";
 import { Av, Seg, State } from "../../components/pj";
-import { Loading } from "../../components/Empty";
+import { ErrorNotice, Loading } from "../../components/Empty";
 import { PRIORITIES, PRIORITY_INFO, STATUS_INFO } from "../../components/Task";
 import { Modal } from "../../components/ui";
 import { ago } from "../../lib/format";
@@ -350,15 +350,22 @@ function TaskDetails({ taskId, onClose }: { taskId: string; onClose: () => void 
   const { id, manage, access } = useProject();
   const { me } = useAuth();
   const run = useAction();
-  const { data: t, reload } = usePoll<BoardDetail>(() => api.board.get(id, taskId), [id, taskId], 5000);
+  const { data: t, error, reload } = usePoll<BoardDetail>(() => api.board.get(id, taskId), [id, taskId], 5000);
   const [desc, setDesc] = useState<string>();
   if (!t)
     return (
       <Modal title="Chi tiết việc" onClose={onClose}>
-        <Loading />
+        {error ? <ErrorNotice error={error} /> : <Loading />}
       </Modal>
     );
   const why = columnOf(t) === "blocked" ? reasons(t) : [];
+  const scope = [
+    ...new Set(
+      t.registrations
+        .filter((r) => ["registered", "active", "pr_open"].includes(r.status))
+        .flatMap((r) => r.resources.map((x) => (x.kind === "contract" ? `API: ${x.value}` : x.value))),
+    ),
+  ];
   // A developer updates the tasks assigned to them (status and goal); the rest needs a manager.
   const own = manage || (access === "developer" && !!me && t.assignee === me.name);
   return (
@@ -413,17 +420,11 @@ function TaskDetails({ taskId, onClose }: { taskId: string; onClose: () => void 
           </p>
         )}
       </div>
-      {t.registrations.filter((r) => ["registered", "active", "pr_open"].includes(r.status)).length > 0 && (
+      {scope.length > 0 && (
         <div className="block">
           <span className="sect">Phạm vi agent đã đăng ký</span>
           <div className="scope">
-            {[
-              ...new Set(
-                t.registrations
-                  .filter((r) => ["registered", "active", "pr_open"].includes(r.status))
-                  .flatMap((r) => r.resources.map((x) => (x.kind === "contract" ? `API: ${x.value}` : x.value))),
-              ),
-            ].map((v) => (
+            {scope.map((v) => (
               <span key={v} className="p-chip">
                 {v}
               </span>

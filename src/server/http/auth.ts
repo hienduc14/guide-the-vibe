@@ -208,6 +208,7 @@ export async function projectDenied(hub: Hub, c: Context<{ Variables: AuthVars &
     const body = (await c.req.json().catch(() => ({}))) as { assignee?: string | null };
     return !body.assignee || body.assignee === me ? undefined : FORBIDDEN_OTHERS_TASK;
   }
+  if (method === "POST" && /^\/board\/[^/]+\/chat$/.test(sub)) return undefined;
   const board = /^\/board\/([^/]+)(\/notes)?$/.exec(sub);
   if (board && (method === "PATCH" || (method === "POST" && board[2]))) {
     const item = rt.engine.board.get(decodeURIComponent(board[1]));

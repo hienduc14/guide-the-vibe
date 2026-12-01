@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS board_tasks (
 CREATE TABLE IF NOT EXISTS board_notes (
   id TEXT PRIMARY KEY, board_id TEXT NOT NULL, author TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS messages_ref ON messages(ref_id);
 CREATE INDEX IF NOT EXISTS board_notes_board ON board_notes(board_id, created_at);
 -- Brain summaries, cached: one per conversation thread (ref = thread id) and one per day (ref = 'day:YYYY-MM-DD').
 -- source_hash is what was summarised, so a thread that changed gets a fresh summary.

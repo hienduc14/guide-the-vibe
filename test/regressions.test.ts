@@ -93,13 +93,17 @@ test("work an agent already finished moves from Chờ merge to Xong when it reac
       session: { dev: "alice", agent: "claude", workspace_id: "ws_a", workspace_label: "a" },
     } as never)) as { session: never };
     const { task } = await engine.register(started.session, { title: "login fix", resources: [{ kind: "path", value: "src/auth/**" }] } as never);
-    await new Promise((r) => setTimeout(r, 1100)); // commit times have 1 s resolution
+    // Force both operations into the same second with different precision.
+    const sameSecond = task.created_at.slice(0, 19);
+    engine.db.run("UPDATE tasks SET created_at = ? WHERE id = ?", `${sameSecond}.500Z`, task.id);
 
     // Alice commits on a branch (her snapshot is clean on top of it) and her agent reports the task finished.
     const alice = await origin.clone("alice");
     await git(alice, ["checkout", "-q", "-b", "fix/login"]);
     writeFileSync(join(alice, "src/auth/login.ts"), "export const login = 2;\n");
-    await git(alice, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qam", "login fix"]);
+    await git(alice, ["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-qam", "login fix"], {
+      env: { GIT_COMMITTER_DATE: `${sameSecond}Z` },
+    });
     const head = (await git(alice, ["rev-parse", "HEAD"])).stdout.trim();
     const tree = (await git(alice, ["rev-parse", "HEAD^{tree}"])).stdout.trim();
     const snap = (await git(alice, ["-c", "user.name=gtv", "-c", "user.email=g@l", "commit-tree", tree, "-p", head, "-m", "gtv wip snapshot"])).stdout.trim();

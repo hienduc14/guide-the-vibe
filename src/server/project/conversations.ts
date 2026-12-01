@@ -25,6 +25,10 @@ export interface ChatEntry {
   tag?: string | null;
   /** Messages delivered into an agent: when the agent received it (null = not yet). */
   delivered_at?: string | null;
+  reply_to?: string | null;
+  recipients?: { dev: string; delivered_at: string | null }[];
+  human?: boolean;
+  audience?: "agent" | "human" | "operator";
 }
 
 /** A brain summary of a thread or a day, cached in the summaries table. */
@@ -56,6 +60,7 @@ export interface Thread {
 const strip = (body: string) => body.replace(/^\[gtv[^\]]*\]\s*/, "").replace(/\n\(conflict [^)]*\)$/, "");
 
 function questionThread(t: Ticket, msgs: Message[], boardId?: string): Thread {
+  const delivery = msgs.find((m) => m.kind === "ticket_question" && m.to_dev === t.to_dev);
   const entries: ChatEntry[] = [
     {
       id: `${t.id}:q`,
@@ -63,6 +68,9 @@ function questionThread(t: Ticket, msgs: Message[], boardId?: string): Thread {
       to: t.to_dev ?? "operator",
       at: t.created_at,
       kind: "question",
+      audience: t.tier === 3 ? "human" : t.to_dev ? "agent" : "operator",
+      delivered_at: t.tier === 2 && t.to_dev ? (delivery?.delivered_at ?? null) : undefined,
+      human: false,
       body: t.question + (t.context ? `\n\n${t.context}` : ""),
       summary: oneLine(t.question, 160),
     },
@@ -84,6 +92,7 @@ function questionThread(t: Ticket, msgs: Message[], boardId?: string): Thread {
       to: m.to_dev,
       at: m.created_at,
       kind,
+      human: kind === "answer" ? t.answered_by?.endsWith(" (human)") : undefined,
       body,
       summary: oneLine(body, 160),
       delivered_at: m.delivered_at ?? null,
@@ -97,6 +106,7 @@ function questionThread(t: Ticket, msgs: Message[], boardId?: string): Thread {
       to: t.from_dev,
       at: t.updated_at,
       kind: "answer",
+      human: t.answered_by?.endsWith(" (human)"),
       body: t.answer,
       summary: oneLine(t.answer, 160),
     });
@@ -173,17 +183,27 @@ export function conversations(engine: Engine, limit = 40, kinds?: string[], ref?
   const db = engine.db;
   const byRef = new Map<string, Message[]>();
   const loose: Message[] = [];
-  for (const m of (ref
-    ? db.all<Message>(`SELECT * FROM messages WHERE ref_id = ? ORDER BY created_at DESC`, ref)
-    : db.all<Message>(`SELECT * FROM messages ORDER BY created_at DESC LIMIT 2000`)
-  ).reverse()) {
-    if (m.ref_id) byRef.set(m.ref_id, [...(byRef.get(m.ref_id) ?? []), m]);
-    else loose.push(m);
+  const boardOf = boardOfSession(engine);
+  const tickets = engine.store.tickets().filter((t) => !ref || t.id === ref || (t.board_id ?? boardOf.get(t.from_session)) === ref);
+  const targeted = ref ? JSON.stringify([ref, ...tickets.map((t) => t.id)]) : undefined;
+  const rows = ref
+    ? db.all<Message>(
+        `SELECT * FROM messages WHERE ref_id IN (SELECT value FROM json_each(?)) OR
+          ref_id IN (SELECT id FROM board_notes WHERE board_id = ? AND kind = 'chat') ORDER BY created_at DESC`,
+        targeted!,
+        ref,
+      )
+    : db.all<Message>(`SELECT * FROM messages ORDER BY created_at DESC LIMIT 2000`);
+  for (const m of rows.reverse()) {
+    if (m.ref_id) {
+      const list = byRef.get(m.ref_id) ?? [];
+      list.push(m);
+      byRef.set(m.ref_id, list);
+    } else loose.push(m);
   }
   const threads: Thread[] = [];
-  const boardOf = boardOfSession(engine);
-  for (const t of engine.store.tickets()) {
-    threads.push(questionThread(t, byRef.get(t.id) ?? [], boardOf.get(t.from_session)));
+  for (const t of tickets) {
+    threads.push(questionThread(t, byRef.get(t.id) ?? [], (t.board_id ?? boardOf.get(t.from_session)) || undefined));
     byRef.delete(t.id);
   }
   const acks = new Map<string, { ts: string; actor: string | null; type: string }[]>();
@@ -202,16 +222,30 @@ export function conversations(engine: Engine, limit = 40, kinds?: string[], ref?
   // Work notes agents and people wrote on board items (gtv_log_work, finish summaries): part of that task's thread.
   const notesByItem = new Map<string, BoardNote[]>();
   for (const n of (ref
-    ? db.all<BoardNote>(`SELECT * FROM board_notes WHERE kind = 'note' AND board_id = ? ORDER BY created_at DESC`, ref)
-    : db.all<BoardNote>(`SELECT * FROM board_notes WHERE kind = 'note' ORDER BY created_at DESC LIMIT 400`)
-  ).reverse())
-    notesByItem.set(n.board_id, [...(notesByItem.get(n.board_id) ?? []), n]);
+    ? db.all<BoardNote>(`SELECT * FROM board_notes WHERE kind IN ('note','chat') AND board_id = ? ORDER BY created_at DESC`, ref)
+    : db.all<BoardNote>(`SELECT * FROM board_notes WHERE kind IN ('note','chat') ORDER BY created_at DESC LIMIT 400`)
+  ).reverse()) {
+    const list = notesByItem.get(n.board_id) ?? [];
+    list.push(n);
+    notesByItem.set(n.board_id, list);
+  }
+  const deliveries = new Map<string, Message[]>();
+  for (const notes of notesByItem.values()) {
+    for (const n of notes) {
+      if (n.kind !== "chat") continue;
+      const messages = byRef.get(n.id);
+      if (messages) {
+        deliveries.set(n.id, messages);
+        byRef.delete(n.id);
+      }
+    }
+  }
   // Board tasks handed out, and notes sent about something.
   for (const ref of new Set([...byRef.keys(), ...notesByItem.keys()])) {
     const msgs = byRef.get(ref) ?? [];
     const notes = notesByItem.get(ref) ?? [];
     const item = engine.board.get(ref);
-    if (!item && !msgs.length) continue;
+    if (!item && (!msgs.length || ref.startsWith("bn_"))) continue; // chat inbox copies whose original is outside the recent list
     const entries: ChatEntry[] = [
       ...msgs.map((m) => {
         const body = strip(m.body);
@@ -231,10 +265,13 @@ export function conversations(engine: Engine, limit = 40, kinds?: string[], ref?
         from: n.author,
         to: null,
         at: n.created_at,
-        kind: "work",
+        kind: n.kind === "chat" ? "chat" : "work",
+        human: n.kind === "chat" ? true : undefined,
+        reply_to: n.reply_to,
+        recipients: n.kind === "chat" ? (deliveries.get(n.id) ?? []).map((m) => ({ dev: m.to_dev, delivered_at: m.delivered_at ?? null })) : undefined,
         body: n.body,
         summary: n.summary ?? oneLine(n.body, 160),
-        tag: n.tag ?? "progress",
+        tag: n.kind === "chat" ? undefined : (n.tag ?? "progress"),
       })),
     ];
     const times = entries.map((e) => e.at).sort();
@@ -326,8 +363,8 @@ export function attention(engine: Engine): AttentionItem[] {
       });
     }
   const boardOf = boardOfSession(engine);
-  const boardRef = (session: string) => {
-    const b = boardOf.get(session);
+  const boardRef = (ticket: Ticket) => {
+    const b = ticket.board_id ?? boardOf.get(ticket.from_session);
     const item = b ? engine.board.get(b) : undefined;
     return item ? { id: item.id, title: item.title } : undefined;
   };
@@ -340,7 +377,7 @@ export function attention(engine: Engine): AttentionItem[] {
       ref: t.id,
       at: t.updated_at,
       ticket: { from_dev: t.from_dev, to_dev: t.to_dev ?? null, tier: t.tier },
-      board: boardRef(t.from_session),
+      board: boardRef(t),
     });
   const stale = Date.now() - 15 * 60_000;
   for (const t of engine.store.tickets({ status: ["forwarded"] }))
@@ -353,7 +390,7 @@ export function attention(engine: Engine): AttentionItem[] {
         ref: t.id,
         at: t.updated_at,
         ticket: { from_dev: t.from_dev, to_dev: t.to_dev ?? null, tier: t.tier },
-        board: boardRef(t.from_session),
+        board: boardRef(t),
       });
   const askedAbout = new Set(out.filter((a) => a.kind === "question" && a.board).map((a) => a.board!.id));
   for (const b of engine.board.list({ open: true })) {

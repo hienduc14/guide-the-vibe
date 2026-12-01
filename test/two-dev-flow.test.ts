@@ -103,6 +103,23 @@ test("two developers take assigned work through real daemons and merge it", asyn
     );
     await waitFor(() => bob.stateOf("default")?.workspaces.some((w) => w.dev === "alice" && !!w.snapshot_sha));
     await waitFor(() => alice.stateOf("default")?.workspaces.some((w) => w.dev === "bob" && !!w.snapshot_sha));
+    const chat = await api(`/board/${taskA.id}/chat`, { body: "@bob Please verify favorites still work when Tea is selected." });
+    await waitFor(() => [...bob.inbox.values()].some((m) => m.ref_id === chat.id));
+    assert.ok(![...alice.inbox.values()].some((m) => m.ref_id === chat.id));
+    const delivery = await daemon(bob, "/hook/codex", {
+      session_id: "codex-session",
+      cwd: bDir,
+      hook_event_name: "UserPromptSubmit",
+      prompt: "What's next?",
+    });
+    assert.match(JSON.stringify(delivery), /Please verify favorites still work/);
+    await waitFor(
+      () =>
+        !srv.hub
+          .live("default")!
+          .engine.store.pendingMessages("bob")
+          .some((m) => m.ref_id === chat.id),
+    );
     for (const d of devs) {
       await git(d.dir, ["add", "-A"]);
       await git(d.dir, ["commit", "-qm", d.task.title]);

@@ -57,6 +57,8 @@ export class Engine {
     opts.db.ensureColumn("board_notes", "tag", "TEXT");
     opts.db.ensureColumn("board_notes", "summary", "TEXT");
     opts.db.ensureColumn("tickets", "options", "TEXT");
+    opts.db.ensureColumn("tickets", "board_id", "TEXT");
+    opts.db.ensureColumn("board_notes", "reply_to", "TEXT");
     opts.db.ensureColumn("tasks", "summary", "TEXT");
     opts.db.ensureColumn("sessions", "device", "TEXT");
     this.store = new Store(opts.db);
@@ -583,14 +585,19 @@ export class Engine {
     if ((await this.repo!.mergeBase(parent, main)) !== parent) return;
     if ((await this.repo!.diffNames(parent, ws.snapshot_sha)).length > 0) return;
     const committedAt = await this.repo!.commitTime(parent);
-    const tasks = this.store.activeTasks().filter((t) => t.workspace_id === ws.id && committedAt && committedAt >= t.created_at);
+    if (!committedAt) return;
+    // Git records whole seconds. A task registered during the commit's second still precedes its clean, merged snapshot.
+    const nextSecond = new Date(Date.parse(committedAt) + 1000).toISOString();
+    const tasks = this.store.activeTasks().filter((t) => t.workspace_id === ws.id && t.created_at < nextSecond);
     const leftover = this.store.footprints().some((f) => f.workspace_id === ws.id);
     if (!leftover) return; // nothing edited here: a clean checkout of a newer main is a pull, not a merge
     for (const t of tasks) this.store.updateTask(t.id, { status: "done" });
     // Work the agent already reported finished waits on the board ("Chờ merge") for exactly this moment.
-    const finished = committedAt
-      ? this.db.all<Task>(`SELECT * FROM tasks WHERE workspace_id = ? AND status = 'done' AND board_id IS NOT NULL AND created_at <= ?`, ws.id, committedAt)
-      : [];
+    const finished = this.db.all<Task>(
+      `SELECT * FROM tasks WHERE workspace_id = ? AND status = 'done' AND board_id IS NOT NULL AND created_at < ?`,
+      ws.id,
+      nextSecond,
+    );
     this.board.onMerged([...tasks, ...finished], parent);
     this.tasksClosed(tasks.map((t) => t.id));
     this.store.clearFootprints(ws.id);

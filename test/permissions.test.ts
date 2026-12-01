@@ -94,6 +94,9 @@ test("a developer updates their own tasks, not others', and cannot hand them ove
   assert.equal((await call(`/v1/p/shop/board/${mine.id}/notes`, { method: "POST", token: as("dan"), body: { body: "half done" } })).status, 200);
   assert.equal((await call(`/v1/p/shop/board/${theirs.id}`, { method: "PATCH", token: as("dan"), body: { status: "done" } })).status, 403);
   assert.equal((await call(`/v1/p/shop/board/${theirs.id}/notes`, { method: "POST", token: as("dan"), body: { body: "x" } })).status, 403);
+  assert.equal((await call(`/v1/p/shop/board/${theirs.id}/chat`, { method: "POST", token: as("dan"), body: { body: "FYI @eve" } })).status, 200);
+  assert.equal((await call(`/v1/p/shop/board/${theirs.id}/chat`, { method: "POST", token: as("vic"), body: { body: "FYI @eve" } })).status, 403);
+  assert.equal((await call(`/v1/p/shop/board/${theirs.id}/chat`, { method: "POST", token: as("dan"), body: { body: "@vic viewer" } })).status, 400);
   assert.equal((await call(`/v1/p/shop/board/${mine.id}`, { method: "PATCH", token: as("dan"), body: { assignee: "eve" } })).status, 403);
   assert.equal((await call(`/v1/p/shop/board/${mine.id}`, { method: "DELETE", token: as("dan") })).status, 403);
 });

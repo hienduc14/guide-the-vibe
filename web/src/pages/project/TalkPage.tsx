@@ -1,9 +1,9 @@
 // Trao đổi: what agents wrote, asked and were told, one thread per task. Questions an agent asked while on a task,
 // and clashes touching that task's work, show inside the task's thread with a link to act on them.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Check, ChevronRight, CircleHelp, Send, Sparkles, Zap } from "lucide-react";
+import { ArrowLeft, ChevronRight, CircleHelp, Reply, Send, Sparkles, X, Zap } from "lucide-react";
 import { api } from "../../api/endpoints";
 import type { BoardView, ChatEntry, Incident, Thread } from "../../api/types";
 import { useAuth } from "../../hooks/useAuth";
@@ -27,6 +27,12 @@ interface Msg {
   link?: { to: string; label: string };
   delivered_at?: string | null;
   to?: string | null;
+  audience?: ChatEntry["audience"];
+  recipients?: ChatEntry["recipients"];
+  replyTo?: string | null;
+  ticket?: { id: string; open: boolean };
+  related?: string[];
+  quotable?: boolean;
   /** Written by a person on the dashboard, not by an agent. */
   human?: boolean;
 }
@@ -56,23 +62,29 @@ function entryMsg(e: ChatEntry): Msg {
   const tag =
     e.kind === "work"
       ? (e.tag ?? "progress")
-      : e.kind === "question" || e.kind === "forward" || e.kind === "human"
-        ? "question"
-        : e.kind === "answer"
-          ? "answer"
-          : e.kind === "conflict"
-            ? "clash"
-            : "note";
+      : e.kind === "chat"
+        ? "chat"
+        : e.kind === "question" || e.kind === "forward" || e.kind === "human"
+          ? "question"
+          : e.kind === "answer"
+            ? "answer"
+            : e.kind === "conflict"
+              ? "clash"
+              : "note";
   return {
     id: e.id,
     from: e.from,
     at: e.at,
     tag,
-    text: line || e.body,
-    more: line && e.body.trim().length > line.length + 10 ? e.body : undefined,
+    text: e.kind === "chat" ? e.body : line || e.body,
+    more: e.kind !== "chat" && line && e.body.trim().length > line.length + 10 ? e.body : undefined,
     delivered_at: e.delivered_at,
     to: e.to,
-    human: e.kind === "work" ? undefined : e.kind === "note" || e.kind === "task",
+    human: e.human ?? (e.kind === "note" || e.kind === "task" ? true : undefined),
+    audience: e.audience,
+    recipients: e.recipients,
+    replyTo: e.reply_to,
+    quotable: e.kind === "chat" || e.kind === "work",
   };
 }
 
@@ -95,31 +107,31 @@ function build(projectId: string, threads: Thread[], incidents: Incident[], boar
   ];
   const byBoard = new Map<string, Thread[]>();
   for (const t of threads) if (t.kind === "question" && t.board_id) byBoard.set(t.board_id, [...(byBoard.get(t.board_id) ?? []), t]);
+  const questionMessages = (q: Thread) => {
+    const first = q.entries[0];
+    if (!first) return [];
+    const open = ["waiting_human", "forwarded"].includes(q.status);
+    const question: Msg = {
+      ...entryMsg(first),
+      ticket: { id: q.id, open },
+      link: open ? { to: `/p/${projectId}/inbox?i=${q.id}`, label: "Mở câu hỏi" } : undefined,
+    };
+    return [question, ...q.entries.filter((e) => e.kind === "answer").map((e): Msg => ({ ...entryMsg(e), replyTo: first.id }))];
+  };
   const out: Conv[] = [];
+  const taskIds = new Set(threads.filter((t) => t.kind === "task").map((t) => t.id));
   for (const t of threads) {
-    if (t.kind === "question" && t.board_id && threads.some((x) => x.id === t.board_id)) continue;
-    const msgs = t.entries.filter((e) => e.kind !== "forward" || t.kind !== "question").map(entryMsg);
+    if (t.kind === "question" && t.board_id && taskIds.has(t.board_id)) continue;
+    const msgs = t.kind === "question" ? questionMessages(t) : t.entries.map(entryMsg);
     if (t.kind === "task") {
-      for (const q of byBoard.get(t.id) ?? []) {
-        const first = q.entries[0];
-        msgs.push({
-          id: q.id,
-          from: first?.from ?? "?",
-          at: q.started_at,
-          tag: "question",
-          text: first?.summary ?? q.title,
-          more: first?.body,
-          link: ["waiting_human", "forwarded"].includes(q.status) ? { to: `/p/${projectId}/inbox?i=${q.id}`, label: "Trả lời" } : undefined,
-        });
-        const ans = q.entries.find((e) => e.kind === "answer");
-        if (ans) msgs.push({ ...entryMsg(ans), tag: "answer" });
-      }
+      for (const q of byBoard.get(t.id) ?? []) msgs.push(...questionMessages(q));
       for (const i of incidents.filter((x) => x.board_ids.includes(t.id)))
         msgs.push({
           id: i.id,
           from: "gtv",
           at: i.created_at,
           tag: "clash",
+          related: [...new Set([i.dev_a, i.dev_b].filter((d) => d !== "main"))],
           text: `${incidentTitle(i)} (${i.dev_a} và ${i.dev_b}).`,
           link: { to: `/p/${projectId}/inbox?i=${i.id}`, label: i.status === "open" ? "Xem vụ đụng nhau" : "Đã xử lý, xem lại" },
         });
@@ -157,9 +169,14 @@ export function TalkPage() {
   const pc = usePc();
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState("all");
-  const [to, setTo] = useState("");
+  const [showMobileList, setShowMobileList] = useState(!params.has("t"));
   const [text, setText] = useState("");
-  const [directed, setDirected] = useState(false);
+  const [reply, setReply] = useState<Msg>();
+  const [sending, setSending] = useState(false);
+  const activeThread = useRef("");
+  const input = useRef<HTMLTextAreaElement>(null);
+  const stream = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(true);
   const threads = usePoll(() => api.projects.conversations(id, 100, ["task", "question", "note"]), [id], 8000);
   const board = usePoll(() => api.board.list(id, "all"), [id], 8000);
   const selected = params.get("t");
@@ -178,6 +195,7 @@ export function TalkPage() {
   );
   const list = (convs ?? []).filter((c) => filter === "all" || c.msgs.some((m) => m.tag === filter));
   const cur = list.find((c) => c.id === selected) ?? list[0];
+  activeThread.current = `${id}/${cur?.id ?? ""}`;
   useEffect(() => {
     if (cur && cur.id !== selected) {
       const next = new URLSearchParams(params);
@@ -186,37 +204,63 @@ export function TalkPage() {
     }
   }, [cur?.id, selected, params, setParams]);
   useEffect(() => {
-    setDirected(false);
-    setTo("");
+    setReply(undefined);
     setText("");
   }, [id, cur?.id]);
+  useLayoutEffect(() => {
+    followLatest.current = true;
+  }, [id, cur?.id, showMobileList]);
+  useLayoutEffect(() => {
+    const el = stream.current;
+    if (el && followLatest.current) el.scrollTop = el.scrollHeight;
+  }, [id, cur?.id, cur?.msgs.at(-1)?.id, showMobileList]);
   if (!convs) return <Loading />;
   const select = (cid: string) => {
+    setShowMobileList(false);
     const next = new URLSearchParams(params);
     next.set("t", cid);
     setParams(next, { replace: true });
   };
-  const recipient = to;
-  const canNote = manage || (access === "developer" && !!me && board.data?.find((t) => t.id === cur?.boardId)?.assignee === me.name);
+  const canChat = manage || access === "developer";
+  const people = detail.members.filter((m) => m.access !== "viewer").map((m) => m.dev);
+  const mention = /(?:^|\s)@([a-z\d._-]*)$/i.exec(text);
+  const matches = mention && !reply?.ticket ? people.filter((name) => name.startsWith(mention[1].toLowerCase())).slice(0, 6) : [];
+  const insertMention = (name: string) => {
+    setText((draft) =>
+      mention ? draft.slice(0, draft.length - mention[1].length - 1) + `@${name} ` : `${draft}${draft && !/\s$/.test(draft) ? " " : ""}@${name} `,
+    );
+    input.current?.focus();
+  };
+  const canReply = (m: Msg) => canChat && (m.ticket ? m.ticket.open && (manage || m.to === me?.name) : !!cur?.boardId && !!m.quotable);
+  const nameOf = (name: string) => (name === "operator" ? "AI của GTV" : name);
 
   return (
     <>
-      <div className="head">
+      <div className={`head talk-head ${showMobileList ? "" : "mobile-chat"}`}>
         <div>
           <h1>Trao đổi</h1>
-          <p className="lead">Agent ghi gì, hỏi gì, gtv báo gì, xếp theo từng việc.</p>
+          <p className="lead">Trao đổi theo từng việc. Dùng @tên để nhắn thẳng cho agent.</p>
         </div>
         <div className="tools">
           <div className="filters">
             {FILTERS.map(([k, l]) => (
-              <button key={k} type="button" className={`fchip${filter === k ? " on" : ""}`} aria-pressed={filter === k} onClick={() => setFilter(k)}>
+              <button
+                key={k}
+                type="button"
+                className={`fchip${filter === k ? " on" : ""}`}
+                aria-pressed={filter === k}
+                onClick={() => {
+                  setFilter(k);
+                  setShowMobileList(true);
+                }}
+              >
                 {l}
               </button>
             ))}
           </div>
         </div>
       </div>
-      <div className="talk">
+      <div className={`talk ${showMobileList ? "mobile-list" : "mobile-chat"}`}>
         <section className="panel list">
           {list.length === 0 ? (
             <Blank title="Không có trao đổi nào khớp bộ lọc" />
@@ -250,6 +294,9 @@ export function TalkPage() {
         {cur && (
           <section className="panel p-chat">
             <div className="chead">
+              <button type="button" className="p-btn sm chat-back" onClick={() => setShowMobileList(true)}>
+                <ArrowLeft size={16} /> Danh sách
+              </button>
               <div>
                 <h2>{cur.title}</h2>
                 <span className="muted">
@@ -272,60 +319,102 @@ export function TalkPage() {
                 {cur.summary}
               </div>
             )}
-            <div className="stream">
+            <div
+              className="stream"
+              ref={stream}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                followLatest.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+              }}
+            >
               {cur.msgs.length === 0 && <p className="muted">Chưa có trao đổi nào về việc này.</p>}
-              {cur.msgs.map((m) => (
-                <div key={m.id} className={`msg${m.tag === "question" ? " q" : m.tag === "clash" ? " sys" : ""}`} style={pc(m.from)}>
-                  <Av who={m.from} />
-                  <div className="h">
-                    <b>{m.from === "operator" ? "AI của gtv" : m.from}</b>
-                    {m.from !== "gtv" && m.from !== "operator" && m.human !== undefined && <span>{m.human ? "nhắn từ dashboard" : "agent"}</span>}
-                    <span className={`p-chip ${TAG_CHIP[m.tag] ?? ""}`}>{TAG_LABEL[m.tag] ?? m.tag}</span>
-                    <span>
-                      {ago(m.at)} · {clock(m.at)}
-                    </span>
-                    {m.delivered_at !== undefined && m.to && (
-                      <span title={m.delivered_at ? `Agent của ${m.to} đã nhận` : `Agent của ${m.to} chưa nhận`}>
-                        {m.delivered_at ? (
-                          <>
-                            <Check size={12} /> {m.to} đã nhận
-                          </>
-                        ) : (
-                          `${m.to} chưa nhận`
-                        )}
+              {cur.msgs.map((m) => {
+                const quote = m.replyTo ? cur.msgs.find((x) => x.id === m.replyTo) : undefined;
+                const mine = m.from === me?.name && m.human;
+                return (
+                  <div
+                    key={m.id}
+                    className={`msg${m.tag === "chat" ? " chat-message" : ""}${mine ? " mine" : ""}${m.tag === "question" ? " q" : m.tag === "clash" ? " sys" : ""}`}
+                    style={pc(m.from)}
+                  >
+                    <Av who={m.from} />
+                    <div className="h">
+                      <b>{nameOf(m.from)}</b>
+                      {m.from !== "gtv" && m.from !== "operator" && m.human === false && <span>agent</span>}
+                      {m.tag !== "chat" && <span className={`p-chip ${TAG_CHIP[m.tag] ?? ""}`}>{TAG_LABEL[m.tag] ?? m.tag}</span>}
+                      <span>
+                        {ago(m.at)} · {clock(m.at)}
                       </span>
-                    )}
+                    </div>
+                    <div className="bub">
+                      {quote && (
+                        <blockquote className="chat-quote">
+                          <b>{nameOf(quote.from)}</b> {quote.text}
+                        </blockquote>
+                      )}
+                      <div className="chat-content">{m.text}</div>
+                      {(m.to || m.related?.length || m.recipients) && (
+                        <div className="chat-destination">
+                          {m.related?.length ? <span>Liên quan {m.related.map((name) => "@" + name).join(" và ")}</span> : null}
+                          {m.to && (
+                            <span>
+                              {m.audience === "operator" || m.to === "operator"
+                                ? "Hỏi AI của GTV"
+                                : m.audience === "human"
+                                  ? `Hỏi @${m.to} · người quyết định`
+                                  : `Tới @${m.to} · agent`}
+                              {m.delivered_at === null ? " · chờ agent nhận" : m.delivered_at ? " · agent đã nhận" : ""}
+                            </span>
+                          )}
+                          {m.recipients?.length === 0 && <span>Lưu trong việc</span>}
+                          {m.recipients?.map((r) => (
+                            <span key={r.dev}>
+                              @{r.dev} · {r.delivered_at ? "agent đã nhận" : "chờ agent nhận"}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {canReply(m) && (
+                        <button
+                          type="button"
+                          className="p-link"
+                          onClick={() => {
+                            setReply(m);
+                            requestAnimationFrame(() => input.current?.focus());
+                          }}
+                        >
+                          <Reply size={14} /> Trả lời
+                        </button>
+                      )}
+                      {m.more && (
+                        <details>
+                          <summary>Chi tiết</summary>
+                          <p className="pre">{m.more}</p>
+                        </details>
+                      )}
+                      {m.link && (
+                        <>
+                          <br />
+                          <Link className="p-link" to={m.link.to}>
+                            {m.link.label}
+                            <ChevronRight />
+                          </Link>
+                        </>
+                      )}
+                    </div>
                   </div>
-                  <div className="bub">
-                    {m.text}
-                    {m.more && (
-                      <details>
-                        <summary>Chi tiết</summary>
-                        <p className="pre">{m.more}</p>
-                      </details>
-                    )}
-                    {m.link && (
-                      <>
-                        <br />
-                        <Link className="p-link" to={m.link.to}>
-                          {m.link.label}
-                          <ChevronRight />
-                        </Link>
-                      </>
-                    )}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
-            {(manage || (cur.boardId && canNote)) && (
-              <div>
-                {cur.boardId && manage && (
-                  <div className="composer">
-                    <button type="button" className={`fchip${!directed ? " on" : ""}`} aria-pressed={!directed} onClick={() => setDirected(false)}>
-                      Ghi vào việc
-                    </button>
-                    <button type="button" className={`fchip${directed ? " on" : ""}`} aria-pressed={directed} onClick={() => setDirected(true)}>
-                      Nhắn agent
+            {canChat && (cur.boardId || reply?.ticket) && (
+              <div className="chat-compose">
+                {reply && (
+                  <div className="chat-reply-preview">
+                    <blockquote className="chat-quote">
+                      <b>Trả lời {nameOf(reply.from)}</b> {reply.text}
+                    </blockquote>
+                    <button type="button" className="p-btn sm" aria-label="Bỏ trả lời" onClick={() => setReply(undefined)}>
+                      <X size={16} />
                     </button>
                   </div>
                 )}
@@ -333,47 +422,59 @@ export function TalkPage() {
                   className="composer"
                   onSubmit={async (e) => {
                     e.preventDefault();
-                    const isDirected = !cur.boardId || directed;
-                    const sent = isDirected
-                      ? await run(
-                          () => api.projects.message(id, recipient, text, cur.id.startsWith("note:") ? undefined : (cur.boardId ?? cur.id)),
-                          `Đã gửi. Agent của ${recipient} sẽ nhận ở lượt kế tiếp`,
-                        )
-                      : await run(() => api.board.note(id, cur.boardId!, text), "Đã ghi vào việc");
-                    if (sent) {
-                      setText("");
-                      void threads.reload();
-                      void taskHistory.reload();
-                      void board.reload();
+                    if (!text.trim() || sending) return;
+                    const submittedIn = activeThread.current;
+                    setSending(true);
+                    try {
+                      const sent = reply?.ticket
+                        ? await run(() => api.tickets.reply(id, reply.ticket!.id, text.trim()), "Đã trả lời câu hỏi")
+                        : await run(() => api.board.chat(id, cur.boardId!, text, reply?.id), "Đã gửi tin");
+                      if (sent) {
+                        if (activeThread.current === submittedIn) {
+                          followLatest.current = true;
+                          setText("");
+                          setReply(undefined);
+                        }
+                        void threads.reload();
+                        void taskHistory.reload();
+                        void board.reload();
+                      }
+                    } finally {
+                      setSending(false);
                     }
                   }}
                 >
-                  {(!cur.boardId || directed) && (
-                    <select value={recipient} onChange={(e) => setTo(e.target.value)} aria-label="Chọn agent nhận tin">
-                      <option value="">Chọn người nhận</option>
-                      {detail.members.map((m) => (
-                        <option key={m.dev} value={m.dev}>
-                          {m.dev}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  <input
-                    className="p-input"
+                  <textarea
+                    ref={input}
+                    className="p-textarea"
                     value={text}
                     onChange={(e) => setText(e.target.value)}
-                    placeholder={cur.boardId && !directed ? "Ghi chú chung vào việc" : "Tin nhắn gửi tới agent"}
+                    placeholder={reply?.ticket ? "Nhập câu trả lời…" : "Nhắn trong việc…"}
                     aria-label="Tin nhắn"
+                    rows={2}
+                    maxLength={4000}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        e.currentTarget.form?.requestSubmit();
+                      }
+                    }}
                   />
-                  <button type="submit" className="p-btn primary" disabled={!text.trim() || ((!cur.boardId || directed) && !recipient)}>
-                    <Send />
-                    Gửi
+                  <button type="submit" className="p-btn primary" disabled={!text.trim() || sending}>
+                    <Send size={16} /> {sending ? "Đang gửi" : "Gửi"}
                   </button>
                 </form>
-                <p className="muted" style={{ padding: "0 16px 12px", margin: 0 }}>
-                  {cur.boardId && !directed
-                    ? "Ghi chú xuất hiện trong việc; không gửi riêng tới agent."
-                    : "Tin sẽ được gửi tới agent của người được chọn ở lượt tiếp theo."}
+                {matches.length ? (
+                  <div className="chat-mentions" aria-label="Gợi ý người nhận">
+                    {matches.map((name) => (
+                      <button type="button" className="fchip" key={name} onClick={() => insertMention(name)}>
+                        @{name}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                <p className="chat-help muted">
+                  {reply?.ticket ? "Câu trả lời quay về agent đã hỏi." : "@tên gửi thẳng cho agent. Tin không tag được GTV chọn người cần biết."}
                 </p>
               </div>
             )}

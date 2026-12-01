@@ -599,7 +599,8 @@ export interface BoardNote {
   id: string;
   board_id: string;
   author: string;
-  kind: "note" | "system";
+  kind: "note" | "system" | "chat";
+  reply_to?: string | null;
   body: string;
   created_at: string;
   tag?: NoteTag | null;
@@ -636,6 +637,10 @@ export interface ChatEntry {
   summary?: string;
   tag?: NoteTag | null;
   delivered_at?: string | null;
+  reply_to?: string | null;
+  recipients?: { dev: string; delivered_at: string | null }[];
+  human?: boolean;
+  audience?: "agent" | "human" | "operator";
 }
 
 /** A brain summary of a thread or of the day (cached on the server). */

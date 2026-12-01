@@ -103,7 +103,7 @@ export async function runMcp(agentArg?: string, daemon = daemonUrl()): Promise<v
     "gtv_ask",
     {
       description:
-        "Ask the Project Operator a question while coding: what teammates are doing or changing, who calls/owns some code, how a business rule or past decision works. It answers from the code graph, team docs and other developers' WIP, or forwards the question to the right teammate's agent (then the answer is delivered to you later). Set to_dev to ask a specific teammate directly.",
+        "Ask the Project Operator a question while coding: what teammates are doing or changing, who calls/owns some code, how a business rule or past decision works. It answers from the code graph, team docs and other developers' WIP, or forwards the question to the right teammate's agent (then the answer is delivered to you later). Use @username in the question or set to_dev to ask a specific teammate directly.",
       inputSchema: {
         question: z.string().describe("The question alone, one or two sentences, in the team's language"),
         context: z.string().optional().describe("What you are doing and why you ask"),

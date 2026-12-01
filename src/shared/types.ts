@@ -122,6 +122,7 @@ export interface Source {
 export interface Ticket {
   id: string;
   from_session: string;
+  board_id?: string | null;
   from_dev: string;
   question: string;
   context?: string;
@@ -226,7 +227,8 @@ export interface BoardNote {
   id: string;
   board_id: string;
   author: string;
-  kind: "note" | "system";
+  kind: "note" | "system" | "chat";
+  reply_to?: string | null;
   body: string;
   created_at: string;
   tag?: NoteTag | null;

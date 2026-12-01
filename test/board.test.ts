@@ -4,7 +4,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { startServer, type Running } from "../src/server/main.ts";
 import { loadConfig } from "../src/server/config.ts";
-import { NullBrain } from "../src/server/brain/types.ts";
+import { BrainUnavailable, type Brain, type BrainJob, type BrainResult } from "../src/server/brain/types.ts";
 import { makeOrigin, tempDir, type Origin } from "./helpers.ts";
 
 process.env.GTV_QUIET = "1";
@@ -13,6 +13,21 @@ let srv: Running;
 let origin: Origin;
 const ADMIN = "admin-secret";
 const sessions: Record<string, string> = {};
+
+class ChatBrain implements Brain {
+  readonly name = "test";
+  async health() {
+    return { ok: true };
+  }
+  jobs: BrainJob[] = [];
+  async run<T>(job: BrainJob): Promise<BrainResult<T>> {
+    if (job.kind !== "route_task_chat") throw new BrainUnavailable("disabled in test");
+    this.jobs.push(job);
+    const recipients = job.prompt.includes("Routine FYI") ? [] : ["bob", "outside", "bob"];
+    return { output: { recipients } as T, ms: 1, backend: this.name };
+  }
+}
+const brain = new ChatBrain();
 
 async function call<T = any>(path: string, init: { method?: string; body?: unknown; dev?: string } = {}): Promise<{ status: number; json: T }> {
   const headers: Record<string, string> = { "content-type": "application/json", authorization: `Bearer ${ADMIN}` };
@@ -36,7 +51,7 @@ async function start(dev: string) {
 test("setup", async () => {
   origin = await makeOrigin({ "src/cart.ts": "export function total(x: number) { return x }\n", "src/user.ts": "export const u = 1\n" });
   srv = await startServer(loadConfig({ GTV_DATA: tempDir(), GTV_POLL_MS: "3600000", GTV_ADMIN_TOKEN: ADMIN } as NodeJS.ProcessEnv), {
-    brain: new NullBrain(),
+    brain,
     listen: false,
   });
   assert.equal((await call("/api/projects", { method: "POST", body: { id: "shop", repo_url: origin.bare } })).status, 200);
@@ -217,4 +232,60 @@ test("a selected task conversation keeps its history outside the recent thread l
   const entries = threads.find((t) => t.id === task.id)?.entries ?? [];
   assert.ok(entries.some((e: any) => e.body === "First task note"));
   assert.ok(entries.some((e: any) => e.body === "Agent instruction" && e.to === "bob"));
+});
+
+test("task chat keeps quotes and fans out only to eligible inboxes", async () => {
+  const task = (await call("/v1/p/shop/board", { method: "POST", body: { title: "Prepare demo", assignee: "alice" } })).json;
+  const path = `/v1/p/shop/board/${task.id}/chat`;
+  const message = (body: string, reply_to?: string) => call(path, { method: "POST", dev: "lead", body: { body, reply_to } });
+  assert.equal((await message("@outside please review")).status, 400);
+  const direct = await message("@alice @bob @bob, please review this change.");
+  assert.equal(direct.status, 200);
+  assert.equal(brain.jobs.length, 0, "explicit mentions skip AI routing");
+  assert.equal(pending("alice").filter((m) => m.ref_id === direct.json.id).length, 1);
+  const bob = pending("bob").filter((m) => m.ref_id === direct.json.id);
+  assert.equal(bob.length, 1);
+  srv.hub.live("shop")!.engine.store.markDelivered([bob[0].id]);
+
+  const auto = await message("Could someone check staging?", direct.json.id);
+  assert.equal(auto.status, 200);
+  assert.equal(brain.jobs.length, 1);
+  assert.match(pending("bob").find((m) => m.ref_id === auto.json.id)?.body ?? "", /Replying to lead:/);
+  assert.ok(!pending("alice").some((m) => m.ref_id === auto.json.id));
+  assert.equal(pending("outside").length, 0);
+  const local = await message("Routine FYI");
+  assert.equal(local.status, 200);
+  assert.equal((await message("Invalid quote", "bn_missing")).status, 400);
+
+  const threads = (await call<any[]>(`/api/projects/shop/conversations?ref=${task.id}`)).json;
+  const entries = threads.find((t) => t.id === task.id).entries;
+  assert.equal(entries.filter((e: any) => e.id === direct.json.id).length, 1);
+  assert.deepEqual(
+    entries
+      .find((e: any) => e.id === direct.json.id)
+      .recipients.map((r: any) => [r.dev, !!r.delivered_at])
+      .sort(),
+    [
+      ["alice", false],
+      ["bob", true],
+    ],
+  );
+  assert.equal(entries.find((e: any) => e.id === auto.json.id).reply_to, direct.json.id);
+  assert.deepEqual(entries.find((e: any) => e.id === local.json.id).recipients, []);
+});
+
+test("tagging a teammate in an agent question routes it and keeps a human reply attributed", async () => {
+  const ask = await call("/v1/p/shop/tickets", {
+    method: "POST",
+    dev: "alice",
+    body: { session_id: sessions.alice, question: "@bob, which total should we use?" },
+  });
+  assert.equal(ask.status, 200);
+  assert.equal(ask.json.to_dev, "bob");
+  assert.ok(pending("bob").some((m) => m.kind === "ticket_question" && m.ref_id === ask.json.id));
+  const answer = await call(`/v1/p/shop/tickets/${ask.json.id}/reply`, { method: "POST", dev: "bob", body: { answer: "Use the subtotal." } });
+  assert.equal(answer.status, 200);
+  assert.ok(pending("alice").some((m) => m.kind === "ticket_answer" && m.ref_id === ask.json.id));
+  const threads = (await call<any[]>(`/api/projects/shop/conversations?ref=${ask.json.id}`)).json;
+  assert.equal(threads[0].entries.find((e: any) => e.kind === "answer").human, true);
 });

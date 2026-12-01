@@ -11,6 +11,8 @@ import { isActive } from "../../shared/features.ts";
 import { describeWork, standingOf } from "../project/coord.ts";
 import { newId, nowIso, truncate } from "../../shared/util.ts";
 
+import { mentions } from "../project/task-chat.ts";
+
 export interface TicketConfig {
   askWaitMs: number;
   tier2TimeoutMs: number;
@@ -48,15 +50,24 @@ export class TicketService {
   }
 
   private devs(): string[] {
+    const members = this.store.members();
+    if (members.length) return members.filter((m) => m.access !== "viewer").map((m) => m.dev);
     return [...new Set(this.store.workspaces().map((w) => w.dev))];
   }
 
   async ask(input: AskInput): Promise<Ticket> {
+    const names = mentions(input.question, this.devs());
+    if (!input.to_dev && names.length > 1) throw new Error("Choose one teammate for this question.");
+    const target = input.to_dev || names[0];
+    const member = target ? this.store.member(target) : undefined;
+    if (target && target !== input.session.dev && !(member ? member.access !== "viewer" : this.devs().includes(target)))
+      throw new Error(`Unknown teammate @${target}`);
     const now = nowIso();
     const t: Ticket = {
       id: newId("tk"),
       from_session: input.session.id,
       from_dev: input.session.dev,
+      board_id: this.store.sessionTask(input.session.id)?.board_id ?? "",
       question: input.question,
       context: input.context,
       options: input.options?.length ? input.options : undefined,
@@ -69,8 +80,8 @@ export class TicketService {
     this.save(t);
     this.store.logEvent("ticket_ask", t.from_dev, { id: t.id, question: t.question, to_dev: input.to_dev });
 
-    if (input.to_dev && input.to_dev !== t.from_dev) {
-      return this.forward(t, input.to_dev, input.question, "Asked directly by the agent.");
+    if (target && target !== t.from_dev) {
+      return this.forward(t, target, input.question, "Asked directly by the agent.");
     }
     const tier1 = this.engine.mode("qa.tier1_answer");
     if (tier1 === "off") {

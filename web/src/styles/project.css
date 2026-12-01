@@ -3354,3 +3354,81 @@
 .pj .ctx-menu .danger:is(:hover, :focus-visible) {
   background: var(--high-soft);
 }
+
+.pj .chat-message .bub {
+  width: fit-content;
+  max-width: min(100%, 44rem);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 9px 12px;
+  background: var(--surface);
+}
+.pj .chat-message.mine .bub {
+  background: var(--accent-soft);
+}
+.pj .chat-content {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pj .chat-destination,
+.pj .chat-mentions {
+  display: flex;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+}
+.pj .chat-destination {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 5px;
+}
+.pj .chat-compose {
+  border-top: 1px solid var(--line);
+}
+.pj .chat-compose .composer {
+  border: 0;
+  align-items: flex-end;
+  padding-bottom: 6px;
+}
+.pj .chat-compose textarea {
+  min-width: 0;
+  resize: vertical;
+}
+.pj .chat-help,
+.pj .chat-mentions {
+  margin: 0;
+  padding: 4px 16px 12px;
+  font-size: 12px;
+}
+.pj .chat-reply-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px 0;
+}
+.pj .chat-quote {
+  border-left: 3px solid var(--line-strong);
+  color: var(--muted);
+  padding: 4px 8px;
+  margin: 0 0 4px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: 12px;
+}
+.pj .chat-back {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .pj .talk.mobile-list > .p-chat,
+  .pj .talk.mobile-chat > .list,
+  .pj .talk-head.mobile-chat {
+    display: none;
+  }
+  .pj .talk .chat-back {
+    display: inline-flex;
+  }
+  .pj .talk.mobile-chat .p-chat .stream {
+    max-height: 50dvh;
+  }
+}

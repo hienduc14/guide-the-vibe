@@ -623,7 +623,12 @@ export class PiBrain implements ProjectScopedBackend {
       const engine = job.engine?.();
       if (!engine) throw new BrainUnavailable(`project ${job.project ?? "?"} is not loaded`);
       const agent = new Agent({
-        initialState: { systemPrompt: piSystemPrompt(job.schema), model: this.resolveModel(), thinkingLevel: this.thinking, tools: brainTools(engine) },
+        initialState: {
+          systemPrompt: piSystemPrompt(job.schema),
+          model: this.resolveModel(),
+          thinkingLevel: this.thinking,
+          tools: job.kind === "route_task_chat" ? [] : brainTools(engine),
+        },
         streamFn: this.pi.streamSimple.bind(this.pi),
         identity: { attribution: null },
       });

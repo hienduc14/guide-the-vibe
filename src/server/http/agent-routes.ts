@@ -15,6 +15,8 @@ import { FEATURES } from "../../shared/features.ts";
 import { globMatch, newId, normPath } from "../../shared/util.ts";
 import { actOnIncident, guideIncident, incidents } from "../project/incidents.ts";
 
+import { postTaskChat } from "../project/task-chat.ts";
+
 export type ProjectEnv = { Variables: AuthVars & { rt: ProjectRuntime } };
 const MAX_BUNDLE = 100 << 20;
 type Ctx = Context<ProjectEnv>;
@@ -170,6 +172,7 @@ export function agentRoutes(): Hono<ProjectEnv> {
     if (!board.get(c.req.param("id"))) throw new Error("unknown board task");
     return c.json(board.note(c.req.param("id"), c.get("dev"), "note", String(body || summary || ""), { tag, summary }));
   });
+  app.post("/board/:id/chat", async (c) => c.json(await postTaskChat(c.get("rt").engine, c.req.param("id"), c.get("dev"), await c.req.json())));
   /** An agent takes an item (gtv_pick_task). */
   app.post("/board/:id/pick", async (c) => {
     const { engine } = c.get("rt");
@@ -253,6 +256,10 @@ export function agentRoutes(): Hono<ProjectEnv> {
   app.post("/tickets/:id/reply", async (c) => {
     const body = (await c.req.json()) as { answer: string; escalate?: boolean; session_id?: string };
     const dev = c.get("dev");
+    const t = c.get("rt").engine.store.ticket(c.req.param("id"));
+    if (t?.to_dev && t.to_dev !== dev && !c.get("admin")) return c.json({ error: "forbidden: this question was sent to someone else" }, 403);
+    if (body.session_id) sessionOf(c, body.session_id);
+    if (!body.escalate && !body.answer?.trim()) throw new Error("answer is empty");
     const by = body.session_id ? `${dev}'s agent` : `${dev} (human)`;
     return c.json(c.get("rt").tickets.reply({ ticket_id: c.req.param("id"), answer: body.answer ?? "", by, escalate: body.escalate }));
   });

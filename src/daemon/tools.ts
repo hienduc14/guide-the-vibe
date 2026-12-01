@@ -3,7 +3,7 @@
 import type { ServerClient } from "./client.ts";
 import type { LocalSession } from "./decide.ts";
 import type { WorkspaceInfo } from "./workspace.ts";
-import { charterText, type TeamState, type Ticket } from "../shared/types.ts";
+import { charterText, type BoardNote, type TeamState, type Ticket } from "../shared/types.ts";
 
 export interface ToolContext {
   client: ServerClient;
@@ -14,6 +14,13 @@ export interface ToolContext {
   /** Drain this session's pending messages into text. */
   drain(): string | undefined;
   snapshotSoon(): void;
+}
+
+function taskNotes(notes: BoardNote[]): string[] {
+  return notes
+    .filter((n) => n.kind !== "system")
+    .slice(-8)
+    .map((n) => `- ${n.author}: ${n.body}`);
 }
 
 export async function runTool(ctx: ToolContext, name: string, args: Record<string, any>): Promise<string> {
@@ -102,14 +109,21 @@ export async function runTool(ctx: ToolContext, name: string, args: Record<strin
         `You picked ${t.id}: "${t.title}" — priority ${t.priority}${t.due_date ? `, due ${t.due_date}` : ""}${t.estimate_h ? `, estimate ${t.estimate_h} h` : ""}.`,
       ];
       if (t.description) lines.push("", t.description);
-      const notes = (t.notes ?? []).filter((n: any) => n.kind === "note");
-      if (notes.length) lines.push("", "Notes on this task:", ...notes.slice(-8).map((n: any) => `- ${n.author}: ${n.body}`));
+      const notes = taskNotes(t.notes ?? []);
+      if (notes.length) lines.push("", "Recent task chat and notes:", ...notes);
       if (t.conflicts?.length) lines.push("", "Watch out:", ...t.conflicts.map((c: any) => `- [${c.level}] ${c.message}`));
       lines.push(
         "",
         "Next: plan the change, then call gtv_register_task with the files/symbols you will touch (it links to this task automatically). Log progress or decisions with gtv_log_work; call gtv_finish_task when done.",
       );
       return lines.join("\n");
+    }
+    case "task_chat": {
+      const boardId = args.task_id ?? myTask()?.board_id;
+      if (!boardId) return "No registered board task in this session. Pass a task_id from gtv_tasks.";
+      const t = await client.call<{ title: string; notes: BoardNote[] }>("GET", `${p}/board/${encodeURIComponent(boardId)}`);
+      const notes = taskNotes(t.notes);
+      return [`Recent task chat and notes for "${t.title}":`, ...notes].join("\n");
     }
     case "docs": {
       if (args.id) {

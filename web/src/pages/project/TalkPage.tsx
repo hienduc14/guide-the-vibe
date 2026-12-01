@@ -77,7 +77,7 @@ function entryMsg(e: ChatEntry): Msg {
     at: e.at,
     tag,
     text: e.kind === "chat" ? e.body : line || e.body,
-    more: e.kind !== "chat" && line && e.body.trim().length > line.length + 10 ? e.body : undefined,
+    more: e.kind !== "chat" && line && e.body.trim() !== line ? e.body : undefined,
     delivered_at: e.delivered_at,
     to: e.to,
     human: e.human ?? (e.kind === "note" || e.kind === "task" ? true : undefined),

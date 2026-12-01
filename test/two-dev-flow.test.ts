@@ -120,6 +120,15 @@ test("two developers take assigned work through real daemons and merge it", asyn
           .engine.store.pendingMessages("bob")
           .some((m) => m.ref_id === chat.id),
     );
+    const local = await api(`/board/${taskA.id}/chat`, { body: "The tea naming decision is recorded here for reference." });
+    assert.ok(
+      !srv.hub
+        .live("default")!
+        .engine.store.pendingMessages("bob")
+        .some((m) => m.ref_id === local.id),
+    );
+    const taskChat = await daemon(bob, "/api/task_chat", { agent: "codex", cwd: bDir, args: { task_id: taskA.id } });
+    assert.match(taskChat.text, /tea naming decision/);
     for (const d of devs) {
       await git(d.dir, ["add", "-A"]);
       await git(d.dir, ["commit", "-qm", d.task.title]);

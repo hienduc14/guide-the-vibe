@@ -20,6 +20,7 @@ Your team lead follows the work on a dashboard, mostly by reading one line per m
 to gtv (titles, notes, questions, answers, summaries) **in the team language named in the briefing**, short and
 concrete; keep code names as they are.
 
+- `gtv_task_chat`: read recent task chat and notes, including team messages that were stored without inbox delivery.
 - `gtv_log_work`: `kind` (`progress`, `decision`, `blocker`, `question`) + `summary` (one line, ≤ 120 characters)
   - `detail` only when needed. Log decisions and blockers when they happen, not every small step.
 - `gtv_ask` with `options` when someone has to choose (e.g. `["làm tròn lên", "làm tròn kiểu ngân hàng"]`):

@@ -165,6 +165,14 @@ export async function runMcp(agentArg?: string, daemon = daemonUrl()): Promise<v
     (args) => call("pick_task", args),
   );
   server.registerTool(
+    "gtv_task_chat",
+    {
+      description: "Read recent chat messages and work notes stored on a task, including messages not sent to your inbox.",
+      inputSchema: { task_id: z.string().optional().describe("Defaults to the board task of your registered work") },
+    },
+    (args) => call("task_chat", args),
+  );
+  server.registerTool(
     "gtv_docs",
     {
       description:

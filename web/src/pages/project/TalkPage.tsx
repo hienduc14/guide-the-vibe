@@ -53,6 +53,7 @@ const TAG_LABEL: Record<string, string> = {
   clash: "đụng nhau",
   note: "ghi chú",
   answer: "trả lời",
+  done: "báo xong phần việc",
   question: "câu hỏi",
 };
 const TAG_CHIP: Record<string, string> = { blocker: "clash", clash: "clash", question: "warn", done: "ok", answer: "ok" };
@@ -353,7 +354,7 @@ export function TalkPage() {
                         </blockquote>
                       )}
                       <div className="chat-content">{m.text}</div>
-                      {(m.to || m.related?.length || m.recipients) && (
+                      {(m.to || !!m.related?.length || !!m.recipients?.length) && (
                         <div className="chat-destination">
                           {m.related?.length ? <span>Liên quan {m.related.map((name) => "@" + name).join(" và ")}</span> : null}
                           {m.to && (
@@ -361,12 +362,13 @@ export function TalkPage() {
                               {m.audience === "operator" || m.to === "operator"
                                 ? "Hỏi AI của GTV"
                                 : m.audience === "human"
-                                  ? `Hỏi @${m.to} · người quyết định`
+                                  ? m.ticket?.open
+                                    ? `Chờ @${m.to} trả lời`
+                                    : `Đã hỏi @${m.to}`
                                   : `Tới @${m.to} · agent`}
                               {m.delivered_at === null ? " · chờ agent nhận" : m.delivered_at ? " · agent đã nhận" : ""}
                             </span>
                           )}
-                          {m.recipients?.length === 0 && <span>Lưu trong việc</span>}
                           {m.recipients?.map((r) => (
                             <span key={r.dev}>
                               @{r.dev} · {r.delivered_at ? "agent đã nhận" : "chờ agent nhận"}

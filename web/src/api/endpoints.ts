@@ -126,7 +126,6 @@ export const api = {
     remove: (id: string, taskId: string) => del<{ ok: boolean }>(`${p(id)}/board/${encodeURIComponent(taskId)}`),
     chat: (id: string, taskId: string, body: string, reply_to?: string) =>
       post<BoardNote>(`${p(id)}/board/${encodeURIComponent(taskId)}/chat`, { body, reply_to }),
-    note: (id: string, taskId: string, body: string) => post<BoardNote>(`${p(id)}/board/${encodeURIComponent(taskId)}/notes`, { body }),
   },
 
   members: {

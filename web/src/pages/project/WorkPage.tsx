@@ -1,25 +1,9 @@
 // Việc: the board (five columns, blocked work says why) and its progress. A card opens in place to change its status,
-// person, priority and due date; right-click gives Diễn biến (a popup), Xem trao đổi and Xoá việc.
+// person, priority and due date. Open a card for its details or its conversation.
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import {
-  ArrowUp,
-  Ban,
-  CalendarDays,
-  Check,
-  Circle,
-  CircleHelp,
-  Flame,
-  GitMerge,
-  History,
-  Inbox,
-  MessagesSquare,
-  PlayCircle,
-  Plus,
-  Trash2,
-  Zap,
-} from "lucide-react";
+import { ArrowUp, Ban, CalendarDays, Check, Circle, CircleHelp, Flame, GitMerge, Inbox, MessagesSquare, PlayCircle, Plus, Trash2, Zap } from "lucide-react";
 import { api } from "../../api/endpoints";
 import type { BoardDetail, BoardInput, BoardStatus, BoardView, Priority } from "../../api/types";
 import { usePoll } from "../../hooks/usePoll";
@@ -29,7 +13,6 @@ import { useAuth } from "../../hooks/useAuth";
 import { Av, Seg, State } from "../../components/pj";
 import { Loading } from "../../components/Empty";
 import { PRIORITIES, PRIORITY_INFO, STATUS_INFO } from "../../components/Task";
-import { NOTE_TAG } from "../../components/Message";
 import { Modal } from "../../components/ui";
 import { ago } from "../../lib/format";
 import { daysUntil } from "../../lib/charter";
@@ -63,17 +46,24 @@ function Card({
   onToggle,
   onMenu,
   onChanged,
+  onDetails,
 }: {
   t: BoardView;
   open: boolean;
   onToggle: () => void;
   onMenu: (x: number, y: number) => void;
   onChanged: () => void;
+  onDetails: () => void;
 }) {
   const live = t.work.find((w) => w.dev === t.assignee && w.session_status && w.session_status !== "ended");
   const why = columnOf(t) === "blocked" ? reasons(t) : [];
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open) card.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [open]);
   return (
     <div
+      ref={card}
       className={`p-card${open ? " sel" : ""}`}
       role="button"
       tabIndex={0}
@@ -127,13 +117,13 @@ function Card({
           )}
         </span>
       </span>
-      {open && <QuickEdit t={t} onChanged={onChanged} />}
+      {open && <QuickEdit t={t} onChanged={onChanged} onDetails={onDetails} />}
     </div>
   );
 }
 
-/** The four things people change most, right inside the card; the rest is under right-click › Diễn biến. */
-function QuickEdit({ t, onChanged }: { t: BoardView; onChanged: () => void }) {
+/** Quick changes and links available from an expanded card. */
+function QuickEdit({ t, onChanged, onDetails }: { t: BoardView; onChanged: () => void; onDetails: () => void }) {
   const { id, detail, manage, access } = useProject();
   const { me } = useAuth();
   const run = useAction();
@@ -212,24 +202,33 @@ function QuickEdit({ t, onChanged }: { t: BoardView; onChanged: () => void }) {
           )}
         </dd>
       </dl>
+      <div className="acts">
+        <Link className="p-btn quiet sm" to={`/p/${id}/talk?t=${t.id}`}>
+          <MessagesSquare />
+          Trao đổi
+        </Link>
+        <button type="button" className="p-btn quiet sm" onClick={onDetails}>
+          Chi tiết việc
+        </button>
+      </div>
     </div>
   );
 }
 
-/** Right-click on a card: Diễn biến, Xem trao đổi, Xoá việc. */
+/** Right-click shortcuts for an item. */
 function CardMenu({
   x,
   y,
   t,
   onClose,
-  onLog,
+  onDetails,
   onDelete,
 }: {
   x: number;
   y: number;
   t: BoardView;
   onClose: () => void;
-  onLog: () => void;
+  onDetails: () => void;
   onDelete?: () => void;
 }) {
   const { id } = useProject();
@@ -252,9 +251,8 @@ function CardMenu({
   const top = Math.min(y, window.innerHeight - (onDelete ? 150 : 110));
   return (
     <div className="ctx-menu" role="menu" aria-label={t.title} style={{ left, top }}>
-      <button type="button" role="menuitem" autoFocus onClick={onLog}>
-        <History />
-        Diễn biến
+      <button type="button" role="menuitem" autoFocus onClick={onDetails}>
+        Chi tiết việc
       </button>
       <Link role="menuitem" to={`/p/${id}/talk?t=${t.id}`} onClick={onClose}>
         <MessagesSquare />
@@ -347,31 +345,32 @@ function AddTask({ onDone }: { onDone: () => void }) {
   );
 }
 
-const TAG_CHIP: Record<string, string> = { blocker: "clash", question: "warn", done: "ok" };
-
-/** Diễn biến: what the task is for, what the agent registered, its notes, and where it came from. */
-function TaskLog({ taskId, onClose }: { taskId: string; onClose: () => void }) {
+/** Task details kept separate from the conversation. */
+function TaskDetails({ taskId, onClose }: { taskId: string; onClose: () => void }) {
   const { id, manage, access } = useProject();
   const { me } = useAuth();
   const run = useAction();
   const { data: t, reload } = usePoll<BoardDetail>(() => api.board.get(id, taskId), [id, taskId], 5000);
-  const [note, setNote] = useState("");
   const [desc, setDesc] = useState<string>();
   if (!t)
     return (
-      <Modal title="Diễn biến" onClose={onClose}>
+      <Modal title="Chi tiết việc" onClose={onClose}>
         <Loading />
       </Modal>
     );
-  const update = async (patch: BoardInput, msg = "Đã lưu") => {
-    await run(() => api.board.update(id, taskId, patch), msg);
-    void reload();
-  };
   const why = columnOf(t) === "blocked" ? reasons(t) : [];
-  // A developer updates the tasks assigned to them (status, goal, notes); the rest needs a manager.
+  // A developer updates the tasks assigned to them (status and goal); the rest needs a manager.
   const own = manage || (access === "developer" && !!me && t.assignee === me.name);
   return (
-    <Modal title={t.title} onClose={onClose}>
+    <Modal
+      title={t.title}
+      onClose={onClose}
+      foot={
+        <Link className="p-btn" to={`/p/${id}/talk?t=${taskId}`}>
+          <MessagesSquare /> Trao đổi
+        </Link>
+      }
+    >
       {why.length > 0 && (
         <div className="acts">
           <Link className="p-btn primary" to={`/p/${id}/inbox`}>
@@ -390,8 +389,10 @@ function TaskLog({ taskId, onClose }: { taskId: string; onClose: () => void }) {
                 type="button"
                 className="p-btn primary sm"
                 onClick={async () => {
-                  await update({ description: desc });
-                  setDesc(undefined);
+                  if (await run(() => api.board.update(id, taskId, { description: desc }), "Đã lưu")) {
+                    await reload();
+                    setDesc(undefined);
+                  }
                 }}
               >
                 Lưu
@@ -430,56 +431,6 @@ function TaskLog({ taskId, onClose }: { taskId: string; onClose: () => void }) {
           </div>
         </div>
       )}
-      <div className="block">
-        <span className="sect">Diễn biến</span>
-        {t.notes.length ? (
-          <ul className="tl">
-            {t.notes.map((n) => (
-              <li key={n.id}>
-                <Av who={n.kind === "system" ? "gtv" : n.author} size="sm" />
-                <div className="h">
-                  <b>{n.kind === "system" ? "gtv" : n.author}</b>
-                  {n.kind === "note" && <span className={`p-chip ${TAG_CHIP[n.tag ?? ""] ?? ""}`}>{NOTE_TAG[n.tag ?? "progress"]?.label ?? "ghi chú"}</span>}
-                  {ago(n.created_at)}
-                </div>
-                <p className="pre">{n.kind === "note" && n.summary ? n.summary : n.body}</p>
-                {n.kind === "note" && n.summary && n.body.trim().length > n.summary.length + 10 && (
-                  <details style={{ gridColumn: 2 }}>
-                    <summary>Chi tiết</summary>
-                    <p className="pre">{n.body}</p>
-                  </details>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="muted">Chưa có ghi chú. Agent ghi lại tiến độ và quyết định ở đây khi bắt đầu làm.</p>
-        )}
-        {own && (
-          <form
-            className="acts"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (await run(() => api.board.note(id, taskId, note))) {
-                setNote("");
-                void reload();
-              }
-            }}
-          >
-            <input
-              className="p-input"
-              style={{ flex: 1 }}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Ghi chú cho việc này (agent đọc khi nhận việc)"
-              aria-label="Ghi chú"
-            />
-            <button type="submit" className="p-btn" disabled={!note.trim()}>
-              Ghi
-            </button>
-          </form>
-        )}
-      </div>
       <p className="faint" style={{ marginTop: 14 }}>
         {t.source === "agent" ? "Agent tự đăng ký khi bắt đầu làm" : `${t.created_by} thêm trên bảng`} · tạo {ago(t.created_at)}
         {t.started_at ? ` · bắt đầu ${ago(t.started_at)}` : ""}
@@ -497,14 +448,14 @@ export function WorkPage() {
   const [params, setParams] = useSearchParams();
   const [adding, setAdding] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; t: BoardView }>();
-  const [log, setLog] = useState<string>();
+  const [detailsId, setDetailsId] = useState<string>();
   const [removing, setRemoving] = useState<BoardView>();
   const run = useAction();
+  const task = params.get("task");
   // "Mine" is where a developer starts; it follows the logged-in person.
-  const [who, setWho] = useState(access === "developer" ? "@me" : "");
+  const [who, setWho] = useState(access === "developer" && !task ? "@me" : "");
   const board = usePoll(() => api.board.list(id, "all"), [id], 5000);
   const view = params.get("view") === "progress" ? "progress" : "board";
-  const task = params.get("task");
   const set = (k: string, v: string | null) => {
     const next = new URLSearchParams(params);
     if (v === null) next.delete(k);
@@ -575,13 +526,14 @@ export function WorkPage() {
         <>
           <div className="board">
             {COLS.map((c) => {
-              const list = shown.filter((t) => columnOf(t) === c.key).slice(0, c.key === "done" ? 15 : undefined);
+              const items = shown.filter((t) => columnOf(t) === c.key);
+              const list = c.key === "done" ? items.filter((t, index) => index < 15 || t.id === task) : items;
               return (
                 <section key={c.key} className={`col ${c.key}`}>
                   <h3>
                     {c.icon}
                     {c.label}
-                    <span className="n">{shown.filter((t) => columnOf(t) === c.key).length}</span>
+                    <span className="n">{items.length}</span>
                   </h3>
                   {list.length ? (
                     list.map((t) => (
@@ -592,6 +544,7 @@ export function WorkPage() {
                         onToggle={() => set("task", task === t.id ? null : t.id)}
                         onMenu={(x, y) => setMenu({ x, y, t })}
                         onChanged={() => void board.reload()}
+                        onDetails={() => setDetailsId(t.id)}
                       />
                     ))
                   ) : (
@@ -605,11 +558,11 @@ export function WorkPage() {
             <CardMenu
               {...menu}
               onClose={() => setMenu(undefined)}
-              onLog={() => (setLog(menu.t.id), setMenu(undefined))}
+              onDetails={() => (setDetailsId(menu.t.id), setMenu(undefined))}
               onDelete={manage ? () => (setRemoving(menu.t), setMenu(undefined)) : undefined}
             />
           )}
-          {log && <TaskLog taskId={log} onClose={() => setLog(undefined)} />}
+          {detailsId && <TaskDetails taskId={detailsId} onClose={() => setDetailsId(undefined)} />}
           {removing && (
             <Modal
               title="Xoá việc?"
@@ -637,7 +590,7 @@ export function WorkPage() {
               }
             >
               <p>
-                <b>{removing.title}</b> sẽ biến khỏi bảng. Ghi chú và diễn biến của việc này cũng mất.
+                <b>{removing.title}</b> sẽ biến khỏi bảng. Các cập nhật lưu trong việc này cũng mất.
               </p>
             </Modal>
           )}

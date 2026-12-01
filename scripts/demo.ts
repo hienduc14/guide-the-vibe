@@ -5,6 +5,7 @@
 
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { startServer } from "../src/server/main.ts";
 import { loadConfig } from "../src/server/config.ts";
@@ -15,6 +16,13 @@ const ROOT = resolve(import.meta.dirname, "..");
 const DATA = join(tmpdir(), "gtv-demo");
 const ADMIN = "demo-admin";
 const PORT = Number(process.env.GTV_PORT ?? 7395);
+
+// Refuse an occupied port before resetting the demo another process may still be serving.
+await new Promise<void>((resolve, reject) => {
+  const probe = createServer();
+  probe.once("error", reject);
+  probe.listen(PORT, process.env.GTV_HOST ?? "0.0.0.0", () => probe.close((error) => (error ? reject(error) : resolve())));
+});
 
 rmSync(DATA, { recursive: true, force: true });
 mkdirSync(DATA, { recursive: true });

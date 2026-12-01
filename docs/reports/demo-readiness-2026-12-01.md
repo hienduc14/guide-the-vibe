@@ -15,6 +15,8 @@ Fetched `origin/main` before review (baseline `e57158f`). The dev server on
   wake-up request includes its cwd; ambiguous legacy requests do not drain inboxes.
 - Uploaded SHA validation runs under the Git import lock.
 - QA and registration clear their response timeout timers when Brain finishes.
+- The demo script checks its port before deleting its temporary data. Starting
+  a second demo on a busy port now preserves the running demo's database.
 - The inbox's person filter uses the same select as the task board. The previous
   row of buttons overflowed a 390px viewport with six members.
 
@@ -22,7 +24,7 @@ Fetched `origin/main` before review (baseline `e57158f`). The dev server on
 
 Node 24.22.2, using the repository's configured commands:
 
-- `npm run check`: typecheck, formatting and all 144 tests passed.
+- `npm run check`: typecheck, formatting and all 144 harness tests passed; an additional occupied-port regression passed.
 - `npm run web:build`: dashboard typecheck and production build passed.
 - `npm run build:npm`: standalone CLI bundle built.
 - Added regression coverage for eight simultaneous snapshots, twelve concurrent
@@ -55,3 +57,12 @@ Daemon fixes require updating/restarting the developer's local CLI, in addition
 to deploying the Operator. No npm publication is included in this change.
 The conflict engine is advisory and depends on agents receiving and acting on
 warnings; a clean Git merge alone does not establish application correctness.
+
+## Local demo reset during verification
+
+An initial `npm run demo` encountered an existing process on port 7395 after
+resetting `/tmp/gtv-demo`. The old databases were recovered from that process's
+open descriptors into `/tmp/gtv-demo-before-audit-backup`; both passed SQLite
+`integrity_check`. Port 7395 was then restarted with a fresh generated demo.
+The public dev server's data was unaffected. The port preflight and regression
+test above prevent this startup failure from resetting a running demo again.

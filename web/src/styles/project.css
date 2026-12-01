@@ -3355,6 +3355,27 @@
   background: var(--high-soft);
 }
 
+.pj .chat-row {
+  grid-column: 2;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+.pj .chat-row > .bub {
+  min-width: 0;
+}
+.pj .msg.q .chat-row > .bub,
+.pj .msg.sys .chat-row > .bub {
+  flex: 1;
+}
+.pj .chat-reply.p-btn {
+  width: 34px;
+  min-height: 34px;
+  padding: 0;
+  flex: none;
+  margin-top: 3px;
+}
 .pj .chat-message .bub {
   width: fit-content;
   max-width: min(100%, 44rem);

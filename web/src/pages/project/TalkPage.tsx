@@ -3,7 +3,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ArrowLeft, ChevronRight, CircleHelp, Reply, Send, Sparkles, X, Zap } from "lucide-react";
+import { ArrowLeft, ChevronRight, CircleHelp, CornerDownLeft, Send, Sparkles, X, Zap } from "lucide-react";
 import { api } from "../../api/endpoints";
 import type { BoardView, ChatEntry, Incident, Thread } from "../../api/types";
 import { useAuth } from "../../hooks/useAuth";
@@ -337,56 +337,60 @@ export function TalkPage() {
                         {ago(m.at)} · {clock(m.at)}
                       </span>
                     </div>
-                    <div className="bub">
-                      {quote && (
-                        <blockquote className="chat-quote">
-                          <b>{nameOf(quote.from)}</b> {quote.text}
-                        </blockquote>
-                      )}
-                      <div className="chat-content">{m.text}</div>
-                      {(m.to || !!m.related?.length || !!m.recipients?.length) && (
-                        <div className="chat-destination">
-                          {m.related?.length ? <span>Liên quan {m.related.map((name) => "@" + name).join(" và ")}</span> : null}
-                          {m.to && (
-                            <span>
-                              {m.audience === "operator" || m.to === "operator"
-                                ? "Hỏi AI của GTV"
-                                : m.audience === "human"
-                                  ? m.ticket?.open
-                                    ? `Chờ @${m.to} trả lời`
-                                    : `Đã hỏi @${m.to}`
-                                  : `Gửi @${m.to}`}
-                            </span>
-                          )}
-                          {!!m.recipients?.length && <span>Gửi {m.recipients.map((name) => "@" + name).join(", ")}</span>}
-                        </div>
-                      )}
+                    <div className="chat-row">
+                      <div className="bub">
+                        {quote && (
+                          <blockquote className="chat-quote">
+                            <b>{nameOf(quote.from)}</b> {quote.text}
+                          </blockquote>
+                        )}
+                        <div className="chat-content">{m.text}</div>
+                        {(m.to || !!m.related?.length || !!m.recipients?.length) && (
+                          <div className="chat-destination">
+                            {m.related?.length ? <span>Liên quan {m.related.map((name) => "@" + name).join(" và ")}</span> : null}
+                            {m.to && (
+                              <span>
+                                {m.audience === "operator" || m.to === "operator"
+                                  ? "Hỏi AI của GTV"
+                                  : m.audience === "human"
+                                    ? m.ticket?.open
+                                      ? `Chờ @${m.to} trả lời`
+                                      : `Đã hỏi @${m.to}`
+                                    : `Gửi @${m.to}`}
+                              </span>
+                            )}
+                            {!!m.recipients?.length && <span>Gửi {m.recipients.map((name) => "@" + name).join(", ")}</span>}
+                          </div>
+                        )}
+                        {m.more && (
+                          <details>
+                            <summary>Chi tiết</summary>
+                            <p className="pre">{m.more}</p>
+                          </details>
+                        )}
+                        {m.link && (
+                          <>
+                            <br />
+                            <Link className="p-link" to={m.link.to}>
+                              {m.link.label}
+                              <ChevronRight />
+                            </Link>
+                          </>
+                        )}
+                      </div>
                       {canReply(m) && (
                         <button
                           type="button"
-                          className="p-link"
+                          className="p-btn quiet chat-reply"
+                          aria-label="Trả lời"
+                          title="Trả lời"
                           onClick={() => {
                             setReply(m);
                             requestAnimationFrame(() => input.current?.focus());
                           }}
                         >
-                          <Reply size={14} /> Trả lời
+                          <CornerDownLeft size={16} />
                         </button>
-                      )}
-                      {m.more && (
-                        <details>
-                          <summary>Chi tiết</summary>
-                          <p className="pre">{m.more}</p>
-                        </details>
-                      )}
-                      {m.link && (
-                        <>
-                          <br />
-                          <Link className="p-link" to={m.link.to}>
-                            {m.link.label}
-                            <ChevronRight />
-                          </Link>
-                        </>
                       )}
                     </div>
                   </div>

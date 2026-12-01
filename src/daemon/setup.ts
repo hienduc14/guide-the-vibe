@@ -315,6 +315,7 @@ export async function on(dir = process.cwd()): Promise<void> {
   if (pick.codex) {
     installCodex(top, daemon);
     ok("Codex: hooks, MCP server, skill");
+    warn("In Codex, trust this project and review/approve the gtv hooks with /hooks before starting work.");
   }
   await writeLink(top, p.id);
 
@@ -461,6 +462,7 @@ export async function doctor(): Promise<void> {
       if (state === "stale") {
         (agent === "claude" ? installClaude : installCodex)(r.path, daemon);
         warn(`${name}: ${label} setup was outdated or duplicated: reinstalled`);
+        if (agent === "codex") warn("In Codex, review/approve the updated gtv hooks with /hooks.");
       } else if (state === "missing" && agents[agent]) fail(`${name}: ${label} is on this computer but not set up here. Run gtv on in that repo`);
       else if (state === "ok") ok(`${name}: ${label} set up`);
     }

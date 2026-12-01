@@ -43,9 +43,13 @@ Node 24.22.2, using the repository's configured commands:
 ## Demo prerequisites and limits
 
 Claude Code 2.1.333 on this test machine has reached its weekly inference limit;
-its live model response could not be tested. Codex CLI 0.172.0 is authenticated
-and a real inference smoke passed. Codex requires project hooks to be trusted
+its live model response could not be tested. Codex CLI 0.172.0 also ran GTV SessionStart, UserPromptSubmit and Stop hooks
+in an isolated temporary project; its daemon connected and uploaded a snapshot.
+The live server Brain probe returned OK in 3.2 seconds. Codex requires project hooks to be trusted
 in `/hooks` before normal invocations execute them.
+
+CLI version is bumped to 0.2.4 so an upgrade restarts older daemons.
+`gtv on` and hook repair now explicitly explain Codex hook approval.
 
 Daemon fixes require updating/restarting the developer's local CLI, in addition
 to deploying the Operator. No npm publication is included in this change.

@@ -66,7 +66,7 @@ function BrainPill() {
   const b = data.brain;
   const failing = b.failing?.count ?? 0;
   const off = b.backend === "null";
-  const label = off ? "AI đang tắt" : failing ? "AI trả lời đang lỗi" : b.ok ? "AI trả lời" : "AI chưa chạy được";
+  const label = off ? "AI đang tắt" : failing ? "AI có lỗi gần đây" : b.ok ? "AI trả lời" : "AI chưa chạy được";
   const title = failing ? `${failing} lần lỗi trong 10 phút qua: ${b.failing?.error ?? ""}` : (b.detail ?? "");
   const body = <span className={`state ${off ? "" : failing || !b.ok ? "idle" : "running"}`}>{label}</span>;
   return can("admin") ? (

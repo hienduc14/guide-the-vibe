@@ -12,7 +12,6 @@ import { useAction } from "../../hooks/useToast";
 import { useProject } from "./ProjectLayout";
 import { Av, Avs, Blank, usePc } from "../../components/pj";
 import { Loading } from "../../components/Empty";
-import { NOTE_TAG } from "../../components/Message";
 import { STATUS_INFO } from "../../components/Task";
 import { incidentTitle } from "../../lib/incident";
 import { ago, clock } from "../../lib/format";
@@ -21,14 +20,13 @@ interface Msg {
   id: string;
   from: string;
   at: string;
-  tag: string; // progress | decision | blocker | question | done | clash | note | answer
+  tag: "chat" | "note" | "question" | "answer" | "clash" | "done";
   text: string;
   more?: string;
   link?: { to: string; label: string };
-  delivered_at?: string | null;
   to?: string | null;
   audience?: ChatEntry["audience"];
-  recipients?: ChatEntry["recipients"];
+  recipients?: string[];
   replyTo?: string | null;
   ticket?: { id: string; open: boolean };
   related?: string[];
@@ -49,20 +47,21 @@ interface Conv {
 }
 
 const TAG_LABEL: Record<string, string> = {
-  ...Object.fromEntries(Object.entries(NOTE_TAG).map(([k, v]) => [k, v.label.toLowerCase()])),
   clash: "đụng nhau",
   note: "ghi chú",
   answer: "trả lời",
-  done: "báo xong phần việc",
+  done: "hoàn thành",
   question: "câu hỏi",
 };
-const TAG_CHIP: Record<string, string> = { blocker: "clash", clash: "clash", question: "warn", done: "ok", answer: "ok" };
+const TAG_CHIP: Record<string, string> = { clash: "clash", question: "warn", done: "ok", answer: "ok" };
 
 function entryMsg(e: ChatEntry): Msg {
   const line = e.summary?.trim();
   const tag =
     e.kind === "work"
-      ? (e.tag ?? "progress")
+      ? e.tag === "done"
+        ? "done"
+        : "note"
       : e.kind === "chat"
         ? "chat"
         : e.kind === "question" || e.kind === "forward" || e.kind === "human"
@@ -79,11 +78,10 @@ function entryMsg(e: ChatEntry): Msg {
     tag,
     text: e.kind === "chat" ? e.body : line || e.body,
     more: e.kind !== "chat" && line && e.body.trim() !== line ? e.body : undefined,
-    delivered_at: e.delivered_at,
     to: e.to,
     human: e.human ?? (e.kind === "note" || e.kind === "task" ? true : undefined),
     audience: e.audience,
-    recipients: e.recipients,
+    recipients: e.recipients?.map((recipient) => recipient.dev),
     replyTo: e.reply_to,
     quotable: e.kind === "chat" || e.kind === "work",
   };
@@ -159,7 +157,6 @@ const FILTERS: [string, string][] = [
   ["all", "Tất cả"],
   ["question", "Có câu hỏi"],
   ["clash", "Có đụng nhau"],
-  ["decision", "Có quyết định"],
 ];
 
 export function TalkPage() {
@@ -365,15 +362,10 @@ export function TalkPage() {
                                   ? m.ticket?.open
                                     ? `Chờ @${m.to} trả lời`
                                     : `Đã hỏi @${m.to}`
-                                  : `Tới @${m.to} · agent`}
-                              {m.delivered_at === null ? " · chờ agent nhận" : m.delivered_at ? " · agent đã nhận" : ""}
+                                  : `Gửi @${m.to}`}
                             </span>
                           )}
-                          {m.recipients?.map((r) => (
-                            <span key={r.dev}>
-                              @{r.dev} · {r.delivered_at ? "agent đã nhận" : "chờ agent nhận"}
-                            </span>
-                          ))}
+                          {!!m.recipients?.length && <span>Gửi {m.recipients.map((name) => "@" + name).join(", ")}</span>}
                         </div>
                       )}
                       {canReply(m) && (

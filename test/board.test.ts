@@ -23,6 +23,7 @@ class ChatBrain implements Brain {
   async run<T>(job: BrainJob): Promise<BrainResult<T>> {
     if (job.kind !== "route_task_chat") throw new BrainUnavailable("disabled in test");
     this.jobs.push(job);
+    if (job.prompt.includes("Brain temporarily unavailable")) throw new BrainUnavailable("timeout");
     const recipients = job.prompt.includes("Routine FYI") ? [] : ["bob", "outside", "bob"];
     return { output: { recipients } as T, ms: 1, backend: this.name };
   }
@@ -235,6 +236,7 @@ test("a selected task conversation keeps its history outside the recent thread l
 });
 
 test("task chat keeps quotes and fans out only to eligible inboxes", async () => {
+  srv.hub.live("shop")!.engine.store.saveMember("bob", { role: "QA engineer", note: "Owns Safari regression testing" });
   const task = (await call("/v1/p/shop/board", { method: "POST", body: { title: "Prepare demo", assignee: "alice" } })).json;
   const path = `/v1/p/shop/board/${task.id}/chat`;
   const message = (body: string, reply_to?: string) => call(path, { method: "POST", dev: "lead", body: { body, reply_to } });
@@ -250,9 +252,14 @@ test("task chat keeps quotes and fans out only to eligible inboxes", async () =>
   const auto = await message("Could someone check staging?", direct.json.id);
   assert.equal(auto.status, 200);
   assert.equal(brain.jobs.length, 1);
+  assert.match(brain.jobs[0].prompt, /"dev":"bob","role":"QA engineer","responsibility":"Owns Safari regression testing"/);
   assert.match(pending("bob").find((m) => m.ref_id === auto.json.id)?.body ?? "", /Replying to lead:/);
   assert.ok(!pending("alice").some((m) => m.ref_id === auto.json.id));
   assert.equal(pending("outside").length, 0);
+  const unavailable = await message("Brain temporarily unavailable, ask QA to review");
+  assert.equal(unavailable.status, 200);
+  assert.ok(!pending("alice").some((m) => m.ref_id === unavailable.json.id), "a failed inference does not ping the assignee");
+
   const local = await message("Routine FYI");
   assert.equal(local.status, 200);
   assert.equal((await message("Invalid quote", "bn_missing")).status, 400);
@@ -272,6 +279,7 @@ test("task chat keeps quotes and fans out only to eligible inboxes", async () =>
   );
   assert.equal(entries.find((e: any) => e.id === auto.json.id).reply_to, direct.json.id);
   assert.deepEqual(entries.find((e: any) => e.id === local.json.id).recipients, []);
+  assert.deepEqual(entries.find((e: any) => e.id === unavailable.json.id).recipients, []);
 });
 
 test("tagging a teammate in an agent question routes it and keeps a human reply attributed", async () => {

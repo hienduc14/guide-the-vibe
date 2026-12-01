@@ -20,7 +20,7 @@ interface Msg {
   id: string;
   from: string;
   at: string;
-  tag: "chat" | "note" | "question" | "answer" | "clash" | "done";
+  tag: "chat" | "question" | "clash" | "done";
   text: string;
   more?: string;
   link?: { to: string; label: string };
@@ -48,36 +48,29 @@ interface Conv {
 
 const TAG_LABEL: Record<string, string> = {
   clash: "đụng nhau",
-  note: "ghi chú",
-  answer: "trả lời",
   done: "hoàn thành",
   question: "câu hỏi",
 };
-const TAG_CHIP: Record<string, string> = { clash: "clash", question: "warn", done: "ok", answer: "ok" };
+const TAG_CHIP: Record<string, string> = { clash: "clash", question: "warn", done: "ok" };
 
 function entryMsg(e: ChatEntry): Msg {
   const line = e.summary?.trim();
   const tag =
-    e.kind === "work"
-      ? e.tag === "done"
-        ? "done"
-        : "note"
-      : e.kind === "chat"
-        ? "chat"
-        : e.kind === "question" || e.kind === "forward" || e.kind === "human"
-          ? "question"
-          : e.kind === "answer"
-            ? "answer"
-            : e.kind === "conflict"
-              ? "clash"
-              : "note";
+    e.kind === "work" && e.tag === "done"
+      ? "done"
+      : e.kind === "question" || e.kind === "forward" || e.kind === "human"
+        ? "question"
+        : e.kind === "conflict"
+          ? "clash"
+          : "chat";
+  const fullText = e.kind === "chat" || e.kind === "answer";
   return {
     id: e.id,
     from: e.from,
     at: e.at,
     tag,
-    text: e.kind === "chat" ? e.body : line || e.body,
-    more: e.kind !== "chat" && line && e.body.trim() !== line ? e.body : undefined,
+    text: fullText ? e.body : line || e.body,
+    more: !fullText && line && e.body.trim() !== line ? e.body : undefined,
     to: e.to,
     human: e.human ?? (e.kind === "note" || e.kind === "task" ? true : undefined),
     audience: e.audience,
@@ -140,7 +133,7 @@ function build(projectId: string, threads: Thread[], incidents: Incident[], boar
     const people = [...new Set(msgs.map((m) => m.from).filter((f) => f !== "gtv" && f !== "operator"))];
     out.push({
       id: t.id,
-      title: t.title,
+      title: t.kind === "note" ? (t.entries.at(-1)?.to ? `Gửi @${t.entries.at(-1)!.to}` : "Trao đổi ngoài việc") : t.title,
       status: t.status,
       who: t.participants[0] ?? people[0] ?? "",
       people,
@@ -298,7 +291,7 @@ export function TalkPage() {
               <div>
                 <h2>{cur.title}</h2>
                 <span className="muted">
-                  {cur.boardId ? (STATUS_INFO[cur.status as keyof typeof STATUS_INFO]?.label ?? cur.status) : "Câu hỏi và ghi chú ngoài bảng việc"}
+                  {cur.boardId ? (STATUS_INFO[cur.status as keyof typeof STATUS_INFO]?.label ?? cur.status) : "Trao đổi ngoài bảng việc"}
                   {cur.who ? ` · ${cur.who}` : ""}
                 </span>
               </div>

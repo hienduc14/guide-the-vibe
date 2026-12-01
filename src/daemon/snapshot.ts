@@ -33,17 +33,23 @@ const BUNDLE_REF = "refs/gtv-local/snapshot";
  * (the server mirrors the same remote); `full` sends the whole history, for when the server lacks those commits.
  */
 export async function bundleSnapshot(top: string, sha: string, opts: { remote?: string; full?: boolean } = {}): Promise<Uint8Array> {
-  await git(top, ["update-ref", BUNDLE_REF, sha]);
   const dir = mkdtempSync(join(tmpdir(), "gtv-snap-"));
   try {
+    const repo = join(dir, "repo.git");
+    await git(top, ["init", "--bare", "--quiet", repo]);
+    const objects = (await git(top, ["rev-parse", "--path-format=absolute", "--git-path", "objects"])).stdout.trim();
+    const env = { GIT_ALTERNATE_OBJECT_DIRECTORIES: objects };
+    await git(repo, ["update-ref", BUNDLE_REF, sha], { env });
     const file = join(dir, "snapshot.bundle");
     const remote = opts.remote ?? "origin";
-    const hasRemote = !opts.full && (await git(top, ["for-each-ref", "--count=1", `refs/remotes/${remote}/`])).stdout.trim() !== "";
+    const remoteHeads = opts.full
+      ? []
+      : (await git(top, ["for-each-ref", "--format=%(objectname)", `refs/remotes/${remote}/`])).stdout.trim().split("\n").filter(Boolean);
     const args = ["bundle", "create", "--quiet", file, BUNDLE_REF];
-    if (hasRemote) args.push("--not", `--remotes=${remote}`);
-    const r = await git(top, args, { allowFail: true });
+    if (remoteHeads.length) args.push("--not", ...remoteHeads);
+    const r = await git(repo, args, { env, allowFail: true });
     // Nothing new beyond the remote (the snapshot is a commit the remote already has): send it whole.
-    if (r.code !== 0 && hasRemote) await git(top, ["bundle", "create", "--quiet", file, BUNDLE_REF]);
+    if (r.code !== 0 && remoteHeads.length) await git(repo, ["bundle", "create", "--quiet", file, BUNDLE_REF], { env });
     else if (r.code !== 0) throw new Error(`git bundle failed: ${r.stderr.trim()}`);
     return readFileSync(file);
   } finally {
@@ -66,27 +72,31 @@ export async function currentBranch(dir: string): Promise<string | undefined> {
 export async function snapshotWorktree(dir: string, ref: string, opts: { remote?: string; push?: boolean } = {}): Promise<SnapshotResult | undefined> {
   const top = await repoTop(dir);
   if (!top) return undefined;
-  const gitDir = (await git(top, ["rev-parse", "--absolute-git-dir"])).stdout.trim();
-  const env = { GIT_INDEX_FILE: join(gitDir, "gtv-snapshot-index"), ...SNAPSHOT_IDENTITY };
-  const head = await git(top, ["rev-parse", "--verify", "--quiet", "HEAD"], { allowFail: true });
-  const headSha = head.code === 0 ? head.stdout.trim() : undefined;
+  const indexDir = mkdtempSync(join(tmpdir(), "gtv-index-"));
+  const env = { GIT_INDEX_FILE: join(indexDir, "index"), ...SNAPSHOT_IDENTITY };
+  try {
+    const head = await git(top, ["rev-parse", "--verify", "--quiet", "HEAD"], { allowFail: true });
+    const headSha = head.code === 0 ? head.stdout.trim() : undefined;
 
-  await git(top, headSha ? ["read-tree", headSha] : ["read-tree", "--empty"], { env });
-  await git(top, ["add", "-A"], { env });
-  const tree = (await git(top, ["write-tree"], { env })).stdout.trim();
-  const branch = await currentBranch(top);
+    await git(top, headSha ? ["read-tree", headSha] : ["read-tree", "--empty"], { env });
+    await git(top, ["add", "-A"], { env });
+    const tree = (await git(top, ["write-tree"], { env })).stdout.trim();
+    const branch = await currentBranch(top);
 
-  const key = `${top}|${ref}`;
-  const commitArgs = ["commit-tree", tree, "-m", `gtv wip snapshot${branch ? ` of ${branch}` : ""}`];
-  if (headSha) commitArgs.splice(2, 0, "-p", headSha);
-  const sha = (await git(top, commitArgs, { env })).stdout.trim();
+    const key = `${top}|${ref}`;
+    const commitArgs = ["commit-tree", tree, "-m", `gtv wip snapshot${branch ? ` of ${branch}` : ""}`];
+    if (headSha) commitArgs.splice(2, 0, "-p", headSha);
+    const sha = (await git(top, commitArgs, { env })).stdout.trim();
 
-  if (lastTree.get(key) === `${tree}|${headSha}`) return { sha, tree, branch, pushed: false, changed: false };
-  if (opts.push !== false) {
-    await git(top, ["push", "--quiet", "--force", opts.remote ?? "origin", `${sha}:${ref}`]);
+    if (lastTree.get(key) === `${tree}|${headSha}`) return { sha, tree, branch, pushed: false, changed: false };
+    if (opts.push !== false) {
+      await git(top, ["push", "--quiet", "--force", opts.remote ?? "origin", `${sha}:${ref}`]);
+    }
+    lastTree.set(key, `${tree}|${headSha}`);
+    return { sha, tree, branch, pushed: opts.push !== false, changed: true };
+  } finally {
+    rmSync(indexDir, { recursive: true, force: true });
   }
-  lastTree.set(key, `${tree}|${headSha}`);
-  return { sha, tree, branch, pushed: opts.push !== false, changed: true };
 }
 
 /** Forget the last snapshot of a ref, so the next one is sent even if nothing changed (after a failed upload). */

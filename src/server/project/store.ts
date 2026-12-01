@@ -68,7 +68,13 @@ export class Store extends EventEmitter {
       updated_at: now,
     });
     const existing = hello.agent_session_id
-      ? this.db.get<Record<string, unknown>>(`SELECT id FROM sessions WHERE agent_session_id = ? AND dev = ?`, hello.agent_session_id, hello.dev)
+      ? this.db.get<Record<string, unknown>>(
+          `SELECT id FROM sessions WHERE agent_session_id = ? AND dev = ? AND workspace_id = ? AND agent = ?`,
+          hello.agent_session_id,
+          hello.dev,
+          hello.workspace_id,
+          hello.agent,
+        )
       : undefined;
     const session: Session = {
       id: (existing?.id as string) ?? newId("ses"),

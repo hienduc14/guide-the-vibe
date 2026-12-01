@@ -79,7 +79,10 @@ export class TicketService {
       return this.save(t);
     }
     const job = this.runTier1(t, input.session);
-    const res = await Promise.race([job, new Promise<"timeout">((r) => setTimeout(() => r("timeout"), this.cfg.askWaitMs))]);
+    let timer: NodeJS.Timeout;
+    const res = await Promise.race([job, new Promise<"timeout">((r) => (timer = setTimeout(() => r("timeout"), this.cfg.askWaitMs)))]).finally(() =>
+      clearTimeout(timer),
+    );
     if (res === "timeout") {
       this.detached.add(t.id);
       return this.store.ticket(t.id)!;

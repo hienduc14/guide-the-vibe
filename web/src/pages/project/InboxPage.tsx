@@ -26,7 +26,7 @@ import { usePoll } from "../../hooks/usePoll";
 import { useAction } from "../../hooks/useToast";
 import { useAuth } from "../../hooks/useAuth";
 import { useProject } from "./ProjectLayout";
-import { Av, Blank, Seg, usePc } from "../../components/pj";
+import { Av, Blank, usePc } from "../../components/pj";
 import { Loading } from "../../components/Empty";
 import { Modal } from "../../components/ui";
 import { incidentDone, incidentPlain, incidentTitle, isHot, LEVEL_VI } from "../../lib/incident";
@@ -463,12 +463,14 @@ export function InboxPage() {
         </div>
         <div className="tools">
           <span className="faint">Liên quan tới</span>
-          <Seg
-            label="Lọc theo người"
-            value={who ?? ""}
-            onChange={(v) => set("who", v)}
-            options={[["", "Mọi người"], ...people.map((p) => [p, p] as [string, string])]}
-          />
+          <select className="p-input" style={{ width: "auto" }} aria-label="Lọc theo người" value={who ?? ""} onChange={(e) => set("who", e.target.value)}>
+            <option value="">Mọi người</option>
+            {people.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
       <div>

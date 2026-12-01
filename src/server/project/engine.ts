@@ -340,7 +340,10 @@ export class Engine {
     const others = this.store.activeTasks().filter((t) => t.workspace_id !== session.workspace_id);
     if (l3Mode !== "off" && others.length && this.l3Budget()) {
       const job = this.judgeRegistration(task, others, conflicts);
-      const res = await Promise.race([job, new Promise<"timeout">((r) => setTimeout(() => r("timeout"), this.cfg.registrationWaitMs))]);
+      let timer: NodeJS.Timeout;
+      const res = await Promise.race([job, new Promise<"timeout">((r) => (timer = setTimeout(() => r("timeout"), this.cfg.registrationWaitMs)))]).finally(() =>
+        clearTimeout(timer),
+      );
       if (res === "timeout") l3 = "pending";
       else if (res === undefined) l3 = "unavailable";
       else {
@@ -453,10 +456,10 @@ export class Engine {
         await this.repo!.fetch();
         r = await this.repo!.importBundle(bundleFile, ref);
       }
+      if (r === "ok" && (await this.repo!.revParse(ref)) !== sha) throw new Error("the bundle does not hold the snapshot it names");
       return r;
     });
     if (got === "missing") return got;
-    if ((await this.repo.revParse(ref)) !== sha) throw new Error("the bundle does not hold the snapshot it names");
     await this.onSnapshot(workspaceId, sha, branch);
     return "ok";
   }

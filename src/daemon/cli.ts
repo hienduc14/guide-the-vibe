@@ -77,7 +77,7 @@ async function main(): Promise<void> {
         const input = JSON.parse((await readStdin()) || "{}");
         const res = await daemon<{ text: string | null }>(
           "GET",
-          `/wait?agent=${agent}&session=${encodeURIComponent(input.session_id ?? "")}&timeout=${30 * 60_000}`,
+          `/wait?agent=${agent}&session=${encodeURIComponent(input.session_id ?? "")}&cwd=${encodeURIComponent(input.cwd ?? process.cwd())}&timeout=${30 * 60_000}`,
           undefined,
           31 * 60_000,
         );

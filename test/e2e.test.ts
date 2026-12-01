@@ -230,3 +230,64 @@ test("statusline and status describe the team", async () => {
   const status = await tool(alice, "claude", aDir, "status", {});
   assert.match(status, /JWT login/);
 });
+
+test("the same agent session in another workspace keeps its own task and inbox", async () => {
+  const other = await origin.clone("alice-other");
+  await hook(alice, "claude", claude("SessionStart", { cwd: other }));
+  const first = await alice.workspaces.get(aDir);
+  const second = await alice.workspaces.get(other);
+  assert.ok(first && second);
+  const sessions = srv.hub.live("default")!.engine.store.sessions();
+  const a = sessions.find((s) => s.workspace_id === first.id && s.agent === "claude")!;
+  const b = sessions.find((s) => s.workspace_id === second.id && s.agent === "claude")!;
+  assert.ok(a && b);
+  assert.notEqual(a.id, b.id);
+  const reg = await tool(alice, "claude", other, "register_task", { title: "Separate workspace", goal: "Keep tasks separate", resources: [] });
+  assert.match(reg, /Registered task/);
+  assert.equal(srv.hub.live("default")!.engine.store.sessionTask(a.id)?.title, "JWT login");
+  assert.equal(srv.hub.live("default")!.engine.store.sessionTask(b.id)?.title, "Separate workspace");
+  alice.inbox.set("workspace-only", { id: "workspace-only", project: "default", to_session: b.id, body: "Second workspace only" } as any);
+  assert.equal(await alice.waitForMessages("claude", "claude-1", 100, aDir), undefined);
+  assert.equal(await alice.waitForMessages("claude", "claude-1", 100, other), "Second workspace only");
+  await hook(alice, "claude", claude("SessionStart", { cwd: other }));
+  assert.equal(
+    srv.hub
+      .live("default")!
+      .engine.store.sessions()
+      .filter((s) => s.workspace_id === second.id).length,
+    1,
+  );
+});
+
+test("a workspace queues its next snapshot while an upload is in flight", async () => {
+  const ws = (await alice.workspaces.get(aDir))!;
+  const original = alice.client.upload;
+  let uploads = 0;
+  let running = 0;
+  let maxRunning = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  alice.client.upload = async <T>() => {
+    running++;
+    maxRunning = Math.max(maxRunning, running);
+    uploads++;
+    if (uploads === 1) await held;
+    running--;
+    return {} as T;
+  };
+  try {
+    writeFiles(aDir, { "snapshot-order.txt": "first\n" });
+    alice.scheduleSnapshot(ws, 0);
+    await waitFor(() => uploads === 1);
+    writeFiles(aDir, { "snapshot-order.txt": "second\n" });
+    alice.scheduleSnapshot(ws, 0);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(uploads, 1);
+    release();
+    await waitFor(() => uploads === 2);
+    assert.equal(maxRunning, 1);
+  } finally {
+    release();
+    alice.client.upload = original;
+  }
+});

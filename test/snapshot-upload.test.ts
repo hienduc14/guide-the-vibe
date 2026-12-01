@@ -2,6 +2,8 @@
 
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { startServer, type Running } from "../src/server/main.ts";
 import type { ProjectRuntime } from "../src/server/project/runtime.ts";
 import { loadConfig } from "../src/server/config.ts";
@@ -61,6 +63,10 @@ test("a snapshot bundle lands without any push, and the files it changes count a
   assert.ok(snap?.changed);
   const bundle = await bundleSnapshot(carol, snap!.sha);
 
+  const mismatch = await call("carol", "POST", `/v1/p/default/snapshot?workspace_id=ws_c&sha=${"0".repeat(40)}`, undefined, bundle);
+  assert.equal(mismatch.status, 400);
+  assert.match(mismatch.json.error, /bundle does not hold the snapshot/);
+
   const res = await call("carol", "POST", `/v1/p/default/snapshot?workspace_id=ws_c&sha=${snap!.sha}&branch=main`, undefined, bundle);
   assert.equal(res.status, 200, JSON.stringify(res.json));
   assert.equal(rt.engine.store.workspace("ws_c")!.snapshot_sha, snap!.sha);
@@ -88,4 +94,23 @@ test("Stop makes a session idle until it does something again", async () => {
   assert.equal(rt.engine.store.session(s.id)!.status, "idle");
   await call("carol", "POST", "/v1/p/default/events", { type: "prompt", session_id: s.id, prompt: "continue" });
   assert.equal(rt.engine.store.session(s.id)!.status, "active");
+});
+
+test("concurrent snapshots and bundles keep their own indexes and refs", async () => {
+  const work = await origin.clone("concurrent");
+  writeFiles(work, { "one.txt": "one\n" });
+  const snapshots = await Promise.all(Array.from({ length: 8 }, (_, i) => snapshotWorktree(work, `refs/gtv/carol/concurrent-${i}`, { push: false })));
+  assert.ok(snapshots.every((s) => s?.changed));
+  writeFiles(work, { "two.txt": "two\n" });
+  const second = await snapshotWorktree(work, "refs/gtv/carol/second", { push: false });
+  assert.ok(second);
+  const expected = [snapshots[0]!.sha, second.sha];
+  const bundles = await Promise.all(Array.from({ length: 12 }, (_, i) => bundleSnapshot(work, expected[i % 2])));
+  const dir = tempDir();
+  for (const [i, bundle] of bundles.entries()) {
+    const file = join(dir, `${i}.bundle`);
+    writeFileSync(file, bundle);
+    const heads = (await git(work, ["bundle", "list-heads", file])).stdout.trim();
+    assert.equal(heads, `${expected[i % 2]} refs/gtv-local/snapshot`);
+  }
 });

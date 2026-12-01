@@ -34,6 +34,7 @@ export class Daemon {
   private sessions = new Map<string, LocalSession & { project: string }>();
   private lastActive = new Map<string, string>(); // `${agent}|${ws}` -> session key
   private snapshotTimers = new Map<string, NodeJS.Timeout>();
+  private snapshotsRunning = new Set<string>();
   /** workspace id → last time an agent used it (hook or tool call) */
   private usedAt = new Map<string, number>();
   private snapTickTimer?: NodeJS.Timeout;
@@ -152,7 +153,7 @@ export class Daemon {
   // ---- sessions -----------------------------------------------------------------------
 
   private async ensureSession(agent: AgentKind, agentSessionId: string, ws: WorkspaceInfo, cwd: string) {
-    const key = `${agent}:${agentSessionId}`;
+    const key = `${ws.project}|${ws.id}|${agent}:${agentSessionId}`;
     const known = this.sessions.get(key);
     if (known) return { session: known, briefing: undefined as string | undefined };
     const res = await this.client.call<{ results: { session: Session; briefing: string }[] }>("POST", `/v1/p/${ws.project}/events`, {
@@ -215,6 +216,12 @@ export class Daemon {
     this.snapshotTimers.set(
       ws.id,
       setTimeout(async () => {
+        this.snapshotTimers.delete(ws.id);
+        if (this.snapshotsRunning.has(ws.id)) {
+          this.scheduleSnapshot(ws);
+          return;
+        }
+        this.snapshotsRunning.add(ws.id);
         const ref = `refs/gtv/${this.cfg.dev}/${ws.id}`;
         try {
           // Sent to the gtv server as a bundle: no push rights to the team's remote are needed.
@@ -225,6 +232,8 @@ export class Daemon {
         } catch (e) {
           forgetSnapshot(ws.top, ref); // try again next time even if nothing changes meanwhile
           log("daemon", `snapshot failed for ${ws.label}: ${(e as Error).message}`);
+        } finally {
+          this.snapshotsRunning.delete(ws.id);
         }
       }, delayMs),
     );
@@ -255,7 +264,7 @@ export class Daemon {
     const h = normalize(agent, raw);
     const ws = await this.workspaces.get(h.cwd);
     if (!ws) return undefined; // not a gtv project: stay out of the way
-    const key = `${agent}:${h.agentSessionId}`;
+    const key = `${ws.project}|${ws.id}|${agent}:${h.agentSessionId}`;
     if (this.refused.has(key)) return undefined;
     let ctx: Awaited<ReturnType<Daemon["ensureSession"]>>;
     try {
@@ -274,7 +283,7 @@ export class Daemon {
       log("daemon", `server unreachable, allowing: ${err.message}`);
       return undefined; // fail open
     }
-    this.lastActive.set(`${agent}|${ws.id}`, `${agent}:${h.agentSessionId}`);
+    this.lastActive.set(`${agent}|${ws.id}`, key);
     this.usedAt.set(ws.id, Date.now());
     return formatOutput(h, this.decide(h, ctx.session, ws, ctx.briefing));
   }
@@ -319,8 +328,11 @@ export class Daemon {
   }
 
   /** Long-poll used by Claude's asyncRewake hook: resolves when a message for the session arrives. */
-  async waitForMessages(agent: AgentKind, agentSessionId: string, timeoutMs: number): Promise<string | undefined> {
-    const s = this.sessions.get(`${agent}:${agentSessionId}`);
+  async waitForMessages(agent: AgentKind, agentSessionId: string, timeoutMs: number, cwd?: string): Promise<string | undefined> {
+    const ws = cwd ? await this.workspaces.get(cwd) : undefined;
+    if (cwd && !ws) return undefined;
+    const matches = [...this.sessions.entries()].filter(([key]) => key.endsWith(`|${agent}:${agentSessionId}`));
+    const s = ws ? this.sessions.get(`${ws.project}|${ws.id}|${agent}:${agentSessionId}`) : matches.length === 1 ? matches[0][1] : undefined;
     if (!s) return undefined;
     // Each Stop hook starts a new waiter; only the newest one per session stays alive.
     const token = Symbol();
@@ -377,7 +389,12 @@ export class Daemon {
       }
     });
     app.get("/wait", async (c) => {
-      const text = await this.waitForMessages(c.req.query("agent") as AgentKind, c.req.query("session") ?? "", Number(c.req.query("timeout") ?? 1_800_000));
+      const text = await this.waitForMessages(
+        c.req.query("agent") as AgentKind,
+        c.req.query("session") ?? "",
+        Number(c.req.query("timeout") ?? 1_800_000),
+        c.req.query("cwd"),
+      );
       return c.json({ text: text ?? null });
     });
     app.post("/api/:tool", async (c) => {
